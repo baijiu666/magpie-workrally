@@ -62,7 +62,7 @@ test("目录总数 64，图像 24，视频 30，TTS 2，不含音色克隆与音
   assert.equal(models.filter((model) => model.capabilities.output.video === true).length, 30)
   const audio = models.filter((model) => model.capabilities.output.audio === true)
   assert.deepEqual(audio.map((model) => model.id).sort(), ["p9n5s51633", "zquqqkc036"])
-  assert.equal(models.filter((model) => model.disabled === true).length, 0)
+  assert.equal(models.filter((model) => "disabled" in model).length, 0)
   for (const id of ["nt9j5tt6jl", "2wty8lhla4", "qzqubc4q6c", "vr03vp8kpk", "gz53r6xcxu", "jtj5xffx6s"]) {
     assert.equal(models.some((model) => model.id === id), false, `能力 14/15 的 ${id} 不应列出`)
   }
@@ -148,6 +148,99 @@ test("doubao 输出上限取实测 33115", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = await listModels({ auth: AUTH })
   assert.equal(models["doubao-seed-2-0-lite-260428"].limit.output, 33115)
+})
+
+test("聊天模型不输出 cost 与 rate；非零输入价也不带价格字段；免费模型只带 free", async () => {
+  stubCatalog({ task: jsonResponse(TASK_CATALOG) })
+  const models = await listModels({ auth: AUTH })
+  const chatModels = ["hy4-flash", "hy4", "deepseek-v4.1-flash-official", "MiniMax-M4"].map((id) => models[id])
+  for (const model of chatModels) {
+    assert.equal("cost" in model, false, `${model.id} 不应有 cost`)
+    assert.equal("rate" in model, false, `${model.id} 不应有 rate`)
+    assert.equal("free" in model, false, `${model.id} 不应有 free`)
+  }
+
+  const priced = modelsInternal.chatModelEntry({
+    id: "priced-chat-model",
+    contextLength: 8000,
+    maxOutputTokens: 1000,
+    inputPricePerM: 2.5,
+    outputPricePerM: 9,
+  })
+  assert.equal("cost" in priced, false, "非零输入价不得出现 cost")
+  assert.equal("rate" in priced, false, "非零输入价不得出现 rate")
+  assert.equal("free" in priced, false, "非零输入价不得出现 free")
+
+  const freeModel = modelsInternal.chatModelEntry({ id: "free-chat-model", contextLength: 8000, maxOutputTokens: 1000, inputPricePerM: 0 })
+  assert.equal(freeModel.free, true)
+  assert.equal("cost" in freeModel, false)
+  assert.equal("rate" in freeModel, false)
+})
+
+test("推理档位取目录 reasoning_effort.options，reasoning 只在与档位一致时为 true", async () => {
+  stubCatalog({ task: jsonResponse(TASK_CATALOG) })
+  const models = await listModels({ auth: AUTH })
+  assert.deepEqual(models["deepseek-v4.1-flash-official"].variants, { low: {}, high: {}, max: {} })
+  assert.equal(models["deepseek-v4.1-flash-official"].capabilities.reasoning, true)
+  assert.deepEqual(Object.keys(models["glm-5.3-flash-external"].variants), ["max", "high", "low"])
+  assert.deepEqual(Object.keys(models["glm-5.3-external"].variants), ["max", "high", "low"])
+  for (const id of ["hy4-flash", "hy4", "doubao-seed-2-0-lite-260428", "minimax-m3-external", "MiniMax-M4"]) {
+    assert.equal("variants" in models[id], false, `${id} 目录未给档位，不应有 variants`)
+    assert.equal(models[id].capabilities.reasoning, false, `${id} 无档位时 reasoning 应为 false`)
+  }
+  const withOptions = Object.values(models).filter((model) => model.variants !== undefined)
+  assert.equal(withOptions.length, 3)
+  const expectedBySource = {
+    "deepseek-v4.1-flash-official": ["low", "high", "max"],
+    "glm-5.3-flash-external": ["max", "high", "low"],
+    "glm-5.3-external": ["max", "high", "low"],
+  }
+  for (const model of withOptions) {
+    assert.deepEqual(Object.keys(model.variants), expectedBySource[model.id], `${model.id} 的档位与目录顺序不一致`)
+  }
+  const emptyOptions = modelsInternal.chatModelEntry({
+    id: "no-effort-model",
+    supportsReasoning: 1,
+    reasoning_effort: { options: [] },
+    contextLength: 8000,
+    maxOutputTokens: 1000,
+  })
+  assert.equal("variants" in emptyOptions, false)
+  assert.equal(emptyOptions.capabilities.reasoning, false)
+
+  const nonReasoning = modelsInternal.chatModelEntry({
+    id: "plain-model",
+    supportsReasoning: 0,
+    reasoning_effort: { options: ["low", "high"] },
+    contextLength: 8000,
+    maxOutputTokens: 1000,
+  })
+  assert.equal("variants" in nonReasoning, false)
+  assert.equal(nonReasoning.capabilities.reasoning, false)
+
+  const deduped = modelsInternal.chatModelEntry({
+    id: "dedupe-model",
+    supportsReasoning: 1,
+    reasoning_effort: { options: ["high", "HIGH", "bogus", "low"] },
+    contextLength: 8000,
+    maxOutputTokens: 1000,
+  })
+  assert.deepEqual(Object.keys(deduped.variants), ["high", "low"])
+})
+
+test("聊天模型缺限额时给保守值并标限额未实测，不再产出 disabled", () => {
+  const entry = modelsInternal.chatModelEntry({ id: "unmeasured-limit-model", web_show_name: "无限额模型" })
+  assert.deepEqual(entry.limit, { context: 32000, output: 4096 })
+  assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag)
+  assert.equal("disabled" in entry, false)
+
+  const onlyContext = modelsInternal.chatModelEntry({ id: "only-context-model", contextLength: 128000 })
+  assert.deepEqual(onlyContext.limit, { context: 128000, output: 4096 })
+  assert.equal(onlyContext.tag, modelsInternal.unmeasuredLimitTag)
+
+  const measured = modelsInternal.chatModelEntry({ id: "hy4", contextLength: 1000, maxOutputTokens: 100 })
+  assert.deepEqual(measured.limit, { context: 1000, output: 64000 })
+  assert.equal("tag" in measured, false)
 })
 
 test("任务目录失败时回退 8 条聊天模型并标注原因", async () => {

@@ -90,6 +90,23 @@ test("/v1/audio/speech 路由到 speech()", async () => {
   assert.equal(calls.length, 0)
 })
 
+test("x-magpie-effort 头写入聊天请求的 reasoning_effort", async () => {
+  let sentBody = null
+  stubFetch(async (request) => {
+    sentBody = await request.text()
+    return new Response("data: [DONE]\n\n", { status: 200, headers: { "content-type": "text/event-stream" } })
+  })
+  const hooks = plugin.server()
+  const loader = await hooks.auth.loader(async () => ACCOUNT)
+  const response = await loader.fetch("https://workrally.qq.com/v1/chat/completions", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-magpie-effort": "high" },
+    body: JSON.stringify({ model: "deepseek-v4.1-flash-official", stream: true, messages: [] }),
+  })
+  assert.equal(response.status, 200)
+  assert.equal(JSON.parse(sentBody).reasoning_effort, "high")
+})
+
 test("白名单前缀转发上游，其它路径返回 400", async () => {
   const forwarded = []
   stubFetch((request) => {

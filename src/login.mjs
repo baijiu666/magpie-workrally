@@ -27,6 +27,7 @@ const SAFE_STORAGE_KEY_LENGTH = 16
 const BROWSER_LOGIN_METHOD = Object.freeze({
   type: "oauth",
   label: "浏览器登录",
+  labels: { en: "Sign in with browser", zh: "浏览器登录" },
   async authorize(_inputs, { signal } = {}) {
     const controller = new AbortController()
     forwardSignal(signal, controller)

@@ -81,3 +81,26 @@ test("请求头带 Venus-Session-Id 与 Authorization", async () => {
   assert.equal(lastRequest.headers.get("authorization"), "Bearer rally-proxy")
   assert.match(lastRequest.headers.get("venus-session-id"), /^[0-9a-f]{32}$/)
 })
+
+test("宿主推理档位写入 reasoning_effort，已有值不覆盖", async () => {
+  stubChat(() => sseResponse("data: [DONE]\n\n"))
+  await chat({ auth: AUTH, body: { model: "deepseek-v4.1-flash-official", stream: true, messages: [] }, effort: "high" })
+  assert.equal(JSON.parse(await lastRequest.text()).reasoning_effort, "high")
+
+  await chat({
+    auth: AUTH,
+    body: { model: "deepseek-v4.1-flash-official", stream: true, messages: [], reasoning_effort: "max" },
+    effort: "low",
+  })
+  assert.equal(JSON.parse(await lastRequest.text()).reasoning_effort, "max")
+})
+
+test("非法推理档位不写进请求体", async () => {
+  stubChat(() => sseResponse("data: [DONE]\n\n"))
+  for (const effort of ["", "  ", "HIGH!", "a", undefined, null, 42]) {
+    await chat({ auth: AUTH, body: { model: "hy4", stream: true, messages: [] }, effort })
+    assert.equal("reasoning_effort" in JSON.parse(await lastRequest.text()), false, `effort=${String(effort)}`)
+  }
+  await chat({ auth: AUTH, body: { model: "hy4", stream: true, messages: [] }, effort: "  XHigh " })
+  assert.equal(JSON.parse(await lastRequest.text()).reasoning_effort, "xhigh")
+})

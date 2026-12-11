@@ -1,5 +1,38 @@
 # 更新记录
 
+## 0.1.4 — 2026-12-11
+
+按宿主界面审计修正四类显示问题：不限额度显示为 0、`disabled` 无效、价格单位谎报、推理档位缺失。
+
+改了什么：
+
+- `src/quota.mjs`：`Billing/GetCorpTotalQuota` 的 `total_quota < 0` 或 `Billing/GetCorpQuotaMode` 的 `quota_enabled === false` 判为不限额度，给文字窗口 `{ name: "积分", unit: "积分", display: "不限额" }`，不再给 `balance`。宿主 `internal/provider/routing.go` 对 `balance <= 0` 设置 `Used = 100`，旧实现让账号被当成已用尽并跳过。
+- `src/quota.mjs`：有 `limit > 0` 时只给 `name`/`limit`/`amount`/`used`/`unit`，删除 `span` 与 `display`。没有真实重置锚点，`span` 会让界面永远显示「30 天后重置」（`internal/provider/quotas.go`）；有总量时宿主按 `amount`/`limit` 画条，`display` 被忽略。
+- `src/models.mjs`：聊天模型不再输出 `cost` 与 `rate`。目录的 `inputPricePerM`/`outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 是渠道积分单价；宿主 `internal/provider/models.go` 的 `Price` 与 Usage 页按美元/百万 token 渲染与统计，单位不同，直接映射会把积分价当美元展示。只保留 `inputPricePerM === 0` 时给 `free: true`，价格只在 README 说明「按积分计费，单价见客户端」。
+- `src/models.mjs`：`reasoning_effort.options` 按白名单 `minimal/low/medium/high/xhigh/max` 归一后输出 `variants`；没有合法档位或 `supportsReasoning` 为假时 `capabilities.reasoning = false`。目录里 3 条带档位：`deepseek-v4.1-flash-official`、`glm-5.3-flash-external`、`glm-5.3-external`。
+- `src/models.mjs`：聊天模型缺 `contextLength` 或 `maxOutputTokens` 时不再设 `disabled: true`（宿主 `internal/plugin/providers.go` 的 `Model` 没有该字段，只过滤 `status: "deprecated"`），改为保守值 `context: 32000`、`output: 4096`，并加 `tag: "限额未实测"`。全仓不再产出 `disabled`。
+- `src/chat.mjs`、`index.mjs`：读宿主 `x-magpie-effort` 头，写入请求体 `reasoning_effort`（已有值不覆盖，非法值丢弃），让 `variants` 可选档位真正生效。
+- `src/login.mjs`：浏览器登录补 `labels: { en: "Sign in with browser", zh: "浏览器登录" }`。
+- `index.mjs`：`auth.importFroms` 补 en/zh 文案。
+- `src/export-accounts.mjs`：导出动作补 `labels` 与 `confirms` 的 en/zh。
+- `tests/quota.test.mjs`：改为「不限额度 → 无 `balance`、`display: "不限额"`」「有 limit → 有 `amount`/`limit`/`used`、无 `span`/`display`」「`quota_enabled=false` → 不限额」「任何 `reset_cycle` 都不输出 `span`」。
+- `tests/models.test.mjs`：改写价格断言为「无 `cost`、无 `rate`」，新增「非零输入价不得出现 `cost` 或 `rate`」；保留 `free` 只来自 `inputPricePerM === 0`、`variants` 与目录一致、缺限额给保守值与 `tag`、无 `disabled`。
+- `tests/properties.test.mjs`：600 例不变量改为「limit 恒为正，variants 与目录档位一致，价格不落 `cost`/`rate`」。
+- `tests/chat.test.mjs`、`tests/entry.test.mjs`：新增档位写入与非法值丢弃、`x-magpie-effort` 端到端。
+- `scripts/check.mjs`：价格断言改为「聊天模型不存在 `cost` 或 `rate`；`free` 只来自 `inputPricePerM === 0`」，并保留 `variants` 与 fixture 一致、缺限额保守值、不限额度与画条窗口、登录与导出动作多语言断言。
+- `docs/reverse/workrally/reconcile.md`：新建，按聊天协议 / 模型目录 / 额度 / 登录 / 任务五块列「结论 / 代码落点 / 一致或不一致 / 处理」。
+- `docs/reverse/workrally/models.md`：补记 `outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 存在于原始响应、客户端不读。
+- `docs/parity.md`：额度与模型目录行改按新行为；新增「图像/视频模型占聊天列表名额（宿主 #2792）」「推理档位宿主差异」两行。
+- `README.md`：已知限制补「不限额度显示为不限额」「图像/视频模型占用聊天列表名额」「推理档位未实测」。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 86 项通过
+node scripts/check.mjs .          # 通过 172 · 失败 0
+node --check index.mjs
+```
+
 ## 0.1.3 — 2026-12-11
 
 修正模型分类显示：音色克隆与音乐生成不再混在「文字转语音」下面。

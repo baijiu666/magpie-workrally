@@ -43,6 +43,7 @@
 | `supportsReasoning` | `supportsReasoning` | 同上 | main.js:2001:13037 |
 | `reasoning_effort` | `reasoningEfforts` + `defaultReasoningEffort` | 见 1.4 | main.js:2001:13106、main.js:67:1917（`LKe`） |
 | `inputPricePerM` | `inputPricePerM` | number 或数字字符串，`>=0` 才保留（0 有效=免费） | main.js:2001:13220、main.js:2001:15719（`Gpn`） |
+| `outputPricePerM` / `cacheReadPricePerM` / `cacheWritePricePerM` | 丢弃 | 原始响应里有（`tests/fixtures/desktop-models.raw.json` 实测 8 条都有），但客户端不读、不显示 | 原始响应实证；客户端读点：全文件仅 `inputPricePerM` |
 | 其它字段 | 丢弃 | 代码不读：无 `is_free`/`hidden`/`group`/`category`/`total`/`page` | 静态实证：全文件无此读点 |
 
 未在代码出现的字段不得臆造。除上表外，客户端不消费任何 desktopModels 响应字段。

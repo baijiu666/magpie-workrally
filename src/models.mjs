@@ -12,8 +12,9 @@ const IMAGE_CAPABILITIES = new Set([1, 2])
 const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
 const SPEECH_CAPABILITIES = new Set([12, 106])
 const UNNAMED_TAG = "未命名"
-const RATE_BASE = 66.66
-const MIN_RATE = 0.01
+const UNMEASURED_LIMIT_TAG = "限额未实测"
+const CONSERVATIVE_LIMIT = Object.freeze({ context: 32000, output: 4096 })
+const REASONING_EFFORTS = Object.freeze(["minimal", "low", "medium", "high", "xhigh", "max"])
 const TASK_MODEL_SERVICE = "TaskTrafficOrchestrator"
 const TASK_MODEL_METHOD = "GetTaskModelList"
 
@@ -83,37 +84,53 @@ function modelNameOf(row, id) {
   return isOpaqueId(id) ? { name: id, tag: UNNAMED_TAG } : { name: id }
 }
 
-function pricingOf(rawPrice) {
-  if (rawPrice === undefined || rawPrice === null || rawPrice === "") return {}
-  const price = Number(rawPrice)
-  if (!Number.isFinite(price) || price < 0) return {}
-  if (price === 0) return { free: true }
-  return { rate: Number(Math.max(price / RATE_BASE, MIN_RATE).toFixed(2)) }
+function freeMarkOf(row) {
+  const inputPrice = row?.inputPricePerM
+  if (inputPrice === null || inputPrice === undefined || inputPrice === "") return {}
+  return Number(inputPrice) === 0 ? { free: true } : {}
+}
+
+function reasoningEffortsOf(row) {
+  if (!toBooleanFlag(row?.supportsReasoning)) return []
+  const options = row?.reasoning_effort?.options
+  if (!Array.isArray(options)) return []
+  const efforts = []
+  for (const option of options) {
+    const effort = typeof option === "string" ? option.trim().toLowerCase() : ""
+    if (!REASONING_EFFORTS.includes(effort) || efforts.includes(effort)) continue
+    efforts.push(effort)
+  }
+  return efforts
 }
 
 function chatModelEntry(row) {
   const id = String(row?.id ?? "").trim()
   if (!id) return null
-  const context = positiveInteger(row?.contextLength)
-  const output = MEASURED_OUTPUT_TOKENS[id] ?? positiveInteger(row?.maxOutputTokens)
+  const listedContext = positiveInteger(row?.contextLength)
+  const listedOutput = MEASURED_OUTPUT_TOKENS[id] ?? positiveInteger(row?.maxOutputTokens)
   const vision = MEASURED_VISION[id] ?? toBooleanFlag(row?.supportsImages)
   const { name, tag } = modelNameOf(row, id)
+  const efforts = reasoningEffortsOf(row)
   const entry = {
     id,
     name,
     api: { id, url: CHAT_COMPLETION_URL, npm: OPENAI_COMPATIBLE },
+    limit: {
+      context: listedContext || CONSERVATIVE_LIMIT.context,
+      output: listedOutput || CONSERVATIVE_LIMIT.output,
+    },
     capabilities: {
-      reasoning: toBooleanFlag(row?.supportsReasoning),
+      reasoning: efforts.length > 0,
       toolcall: toBooleanFlag(row?.supportsTools),
       attachment: false,
       input: { text: true, image: vision },
       output: { text: true },
     },
-    ...pricingOf(row?.inputPricePerM),
+    ...freeMarkOf(row),
   }
-  if (context && output) entry.limit = { context, output }
-  else entry.disabled = true
-  if (tag) entry.tag = tag
+  if (efforts.length > 0) entry.variants = Object.fromEntries(efforts.map((effort) => [effort, {}]))
+  const effectiveTag = !listedContext || !listedOutput ? UNMEASURED_LIMIT_TAG : tag
+  if (effectiveTag) entry.tag = effectiveTag
   return entry
 }
 
@@ -243,11 +260,14 @@ export const _internal = {
   isOpaqueId,
   modelNameOf,
   modelsById,
-  pricingOf,
+  reasoningEffortsOf,
   chatModelsPath: CHAT_MODELS_PATH,
   taskModelCapabilities: TASK_MODEL_CAPABILITIES,
   speechCapabilities: [...SPEECH_CAPABILITIES],
+  reasoningEfforts: [...REASONING_EFFORTS],
+  conservativeLimit: CONSERVATIVE_LIMIT,
   unnamedTag: UNNAMED_TAG,
+  unmeasuredLimitTag: UNMEASURED_LIMIT_TAG,
   measuredOutputTokens: MEASURED_OUTPUT_TOKENS,
   measuredVision: MEASURED_VISION,
 }

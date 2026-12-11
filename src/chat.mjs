@@ -3,6 +3,8 @@ import { SERVER } from "./manifest.mjs"
 import { baseHeaders, errorResponse, failureFromResponse, parseObject, request } from "./http.mjs"
 
 const CHAT_COMPLETION_PATH = "/api/llmproxy/chat/completions"
+export const EFFORT_HEADER = "x-magpie-effort"
+const EFFORT_PATTERN = /^[a-z]{3,16}$/
 
 function randomHex(byteLength) {
   return randomBytes(byteLength).toString("hex")
@@ -18,6 +20,13 @@ function withUsageOption(body) {
   if (!body || typeof body !== "object" || body.stream !== true) return body
   const options = body.stream_options && typeof body.stream_options === "object" ? body.stream_options : {}
   return { ...body, stream_options: { ...options, include_usage: true } }
+}
+
+function withReasoningEffort(body, effort) {
+  if (!body || typeof body !== "object" || body.reasoning_effort) return body
+  const value = typeof effort === "string" ? effort.trim().toLowerCase() : ""
+  if (!EFFORT_PATTERN.test(value)) return body
+  return { ...body, reasoning_effort: value }
 }
 
 function chatHeaders(auth, threadId) {
@@ -50,7 +59,7 @@ function passthroughResponse(response) {
   return new Response(response.body, { status: response.status, statusText: response.statusText, headers })
 }
 
-export async function chat({ auth, body, signal }) {
+export async function chat({ auth, body, effort, signal }) {
   const threadId = threadIdOf(body)
   let upstream
   try {
@@ -58,7 +67,7 @@ export async function chat({ auth, body, signal }) {
       auth,
       path: CHAT_COMPLETION_PATH,
       method: "POST",
-      body: withUsageOption(body),
+      body: withUsageOption(withReasoningEffort(body, effort)),
       headers: chatHeaders(auth, threadId),
       baseURL: SERVER,
       signal,
@@ -82,8 +91,10 @@ export async function chat({ auth, body, signal }) {
 export const _internal = {
   upstreamUrl: `${SERVER}${CHAT_COMPLETION_PATH}`,
   upstreamPath: CHAT_COMPLETION_PATH,
+  effortHeader: EFFORT_HEADER,
   threadIdOf,
   withUsageOption,
+  withReasoningEffort,
   chatHeaders,
   isBusinessFailure,
   passthroughResponse,

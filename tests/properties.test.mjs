@@ -234,9 +234,14 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
       assert.equal(primaryOutputs.length, 1, `case ${index}: ${entry.id} 主输出类型不唯一：${primaryOutputs.join("、")}`)
       assert.ok(entry.name.trim().length > 0, `case ${index}: ${entry.id} 名称为空`)
       if ("tag" in entry) {
-        assert.equal(entry.tag, modelsInternal.unnamedTag, `case ${index}: ${entry.id} 出现未知 tag`)
-        assert.equal(modelsInternal.isOpaqueId(entry.id), true, `case ${index}: 可读 id ${entry.id} 被标未命名`)
-        assert.equal(entry.name, entry.id, `case ${index}: ${entry.id} 有名称却带未命名 tag`)
+        assert.ok(
+          entry.tag === modelsInternal.unnamedTag || entry.tag === modelsInternal.unmeasuredLimitTag,
+          `case ${index}: ${entry.id} 出现未知 tag：${entry.tag}`,
+        )
+        if (entry.tag === modelsInternal.unnamedTag) {
+          assert.equal(modelsInternal.isOpaqueId(entry.id), true, `case ${index}: 可读 id ${entry.id} 被标未命名`)
+          assert.equal(entry.name, entry.id, `case ${index}: ${entry.id} 有名称却带未命名 tag`)
+        }
       }
     }
   }
@@ -307,5 +312,63 @@ test("模型映射的键恒等于条目真实 id，且不出现数组下标键",
       assert.equal(key, value.id, `case ${index}: 键 ${key} 与条目 id ${value.id} 不一致`)
       assert.equal(/^\d+$/.test(key), false, `case ${index}: 出现下标键 ${key}`)
     }
+  }
+})
+
+test("每条聊天模型 limit 恒为正，variants 与目录档位一致，价格不落 cost/rate", () => {
+  const random = makeRandom(515151)
+  const PRICES = [undefined, null, "", 0, 0.01, 0.5, 2, 8, -1, "3", "abc", Number.NaN]
+  const CONTEXTS = [undefined, null, 0, -1, 1000, 256000, 1000000, "128000"]
+  const OUTPUTS = [undefined, null, 0, 100, 33115, 128000, "60000"]
+  const EFFORT_OPTIONS = [
+    undefined,
+    null,
+    {},
+    { options: [] },
+    { options: ["low", "HIGH", "bogus"] },
+    { options: ["low", "high"] },
+    { options: ["max", "high", "low"] },
+    { options: ["minimal", "low", "medium", "high", "xhigh", "max"] },
+    { options: "high" },
+  ]
+
+  const priceOf = (value) => {
+    if (value === null || value === undefined || value === "") return null
+    const number = Number(value)
+    return Number.isFinite(number) && number >= 0 ? number : null
+  }
+  const positiveOf = (value) => {
+    const number = Number(value)
+    return Number.isInteger(number) && number > 0 ? number : 0
+  }
+
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const row = {
+      id: `model-${randomInteger(random, 0, 9999)}`,
+      contextLength: pick(random, CONTEXTS),
+      maxOutputTokens: pick(random, OUTPUTS),
+      supportsReasoning: pick(random, [0, 1, "1", true, false]),
+      reasoning_effort: pick(random, EFFORT_OPTIONS),
+      inputPricePerM: pick(random, PRICES),
+    }
+    const entry = modelsInternal.chatModelEntry(row)
+    assert.equal("rate" in entry, false, `case ${index}: 仍输出 rate`)
+    assert.equal("disabled" in entry, false, `case ${index}: 仍输出 disabled`)
+    assert.ok(entry.limit.context > 0 && entry.limit.output > 0, `case ${index}: limit 非正`)
+
+    const price = priceOf(row.inputPricePerM)
+    assert.equal("free" in entry, price === 0, `case ${index}: free 与价格不一致`)
+    assert.equal("cost" in entry, false, `case ${index}: 不应输出 cost`)
+    assert.equal("rate" in entry, false, `case ${index}: 不应输出 rate`)
+
+    const efforts = modelsInternal.reasoningEffortsOf(row)
+    assert.deepEqual(Object.keys(entry.variants ?? {}), efforts, `case ${index}: variants 与目录档位不一致`)
+    assert.equal(entry.capabilities.reasoning, efforts.length > 0, `case ${index}: reasoning 与档位不一致`)
+    for (const effort of Object.keys(entry.variants ?? {})) {
+      assert.ok(modelsInternal.reasoningEfforts.includes(effort), `case ${index}: 未知档位 ${effort}`)
+    }
+
+    const measuredLimit = positiveOf(row.contextLength) > 0 && (modelsInternal.measuredOutputTokens[entry.id] ?? positiveOf(row.maxOutputTokens)) > 0
+    if (!measuredLimit) assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag, `case ${index}: 缺限额未标 tag`)
   }
 })

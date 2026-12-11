@@ -1,7 +1,7 @@
 import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
 
-import { usage } from "../src/quota.mjs"
+import { usage, _internal as quotaInternal } from "../src/quota.mjs"
 
 const originalFetch = globalThis.fetch
 let restoreFetch = null
@@ -40,11 +40,11 @@ afterEach(() => {
   restoreFetch = null
 })
 
-test("有总量时给 limit、amount、used 和月度 span", async () => {
+test("有总量时给 limit、amount、used，不给 span 与 display", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
     balance: envelope({ balance: 60 }),
-    mode: envelope({ info: { reset_cycle: 3 } }),
+    mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows.length, 1)
@@ -52,31 +52,43 @@ test("有总量时给 limit、amount、used 和月度 span", async () => {
   assert.equal(window.limit, 100)
   assert.equal(window.amount, 40)
   assert.equal(window.used, 40)
-  assert.equal(window.span, 2592000)
   assert.equal(window.unit, "积分")
+  assert.equal("span" in window, false)
+  assert.equal("display" in window, false)
+  assert.equal("balance" in window, false)
 })
 
-test("total_quota 为 -1 时只给 balance 与 balanceText", async () => {
+test("total_quota 为 -1 时给文字窗口「不限额」，不给 balance", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: -1, used_amount: 0, remaining_quota: -1 } }),
-    balance: envelope({ credit_balances: [{ name: "积分余额", balance: 5 }] }),
-    mode: envelope({ info: { reset_cycle: 3 } }),
+    balance: envelope({ credit_balances: [{ name: "积分余额", balance: 0 }] }),
+    mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows.length, 1)
-  const window = windows[0]
-  assert.equal(window.balance, 5)
-  assert.equal(window.balanceText, "5")
-  assert.equal("limit" in window, false)
-  assert.equal("used" in window, false)
-  assert.equal("span" in window, false)
+  assert.deepEqual(windows[0], { name: "积分", unit: "积分", display: "不限额" })
 })
 
-test("used_amount 缺失时不给 used，用 remaining_quota 推 amount", async () => {
+test("quota_enabled 为 false 时给文字窗口「不限额」，即使有余额", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 100, used_amount: 10 } }),
+    balance: envelope({ balance: 90 }),
+    mode: envelope({ info: { reset_cycle: 3, quota_enabled: false } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.equal(windows.length, 1)
+  assert.equal(windows[0].display, quotaInternal.unlimitedDisplay)
+  assert.equal("balance" in windows[0], false)
+  assert.equal("limit" in windows[0], false)
+  assert.equal("used" in windows[0], false)
+  assert.equal("span" in windows[0], false)
+})
+
+test("used_amount 缺失时不给 used，用 remaining_quota 推 amount，不写 display", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: 100, remaining_quota: 70 } }),
     balance: envelope({ balance: 70 }),
-    mode: envelope({ info: { reset_cycle: 3 } }),
+    mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows.length, 1)
@@ -84,18 +96,22 @@ test("used_amount 缺失时不给 used，用 remaining_quota 推 amount", async 
   assert.equal(window.limit, 100)
   assert.equal(window.amount, 30)
   assert.equal("used" in window, false)
-  assert.equal(window.display, "剩余 70 / 100 积分")
-  assert.equal(window.span, 2592000)
+  assert.equal("display" in window, false)
+  assert.equal("span" in window, false)
 })
 
-test("reset_cycle 3 对应 30 天 span", async () => {
-  stubQuota({
-    total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
-    balance: envelope({ balance: 60 }),
-    mode: envelope({ info: { reset_cycle: 3 } }),
-  })
-  const { windows } = await usage({ auth: AUTH })
-  assert.equal(windows[0].span, 2592000)
+test("任何 reset_cycle 都不再产出 span", async () => {
+  for (const resetCycle of [1, 2, 3, 4]) {
+    stubQuota({
+      total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
+      balance: envelope({ balance: 60 }),
+      mode: envelope({ info: { reset_cycle: resetCycle, quota_enabled: true } }),
+    })
+    const { windows } = await usage({ auth: AUTH })
+    assert.equal("span" in windows[0], false, `reset_cycle ${resetCycle} 仍输出 span`)
+    restoreFetch?.()
+    restoreFetch = null
+  }
 })
 
 test("总量与周期接口失败时仍返回余额窗口", async () => {

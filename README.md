@@ -29,19 +29,26 @@
 - 名称：依次取 `web_show_name`、`name`、`en_name`、描述首句。候选名称等于 id 时，只有 id 不可读（小写字母数字裸串 ≥6 位或纯数字）才跳过；`MiniMax-M4` 这类含连字符或大写的可读 id 直接当名称，不打 `tag`。全部候选不可用且 id 不可读时才保留 id 并加 `tag: "未命名"`（`src/models.mjs` 的 `isOpaqueId` 与 `modelNameOf`）。
 - 输出上限按实测：`doubao-seed-2-0-lite-260428` 写 33115（`src/models.mjs` 的 `MEASURED_OUTPUT_TOKENS`）。
 - 视觉按实测：`hy4` 写 true，`minimax-m3-external` 写 false。
-- 计费：积分计费，无倍率；额度窗口单位为「积分」。
+- 价格：不提供 `cost`/`rate`。目录的 `inputPricePerM`/`outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 是渠道积分单价，宿主 `cost` 按美元/百万 token 渲染与统计，单位不同，故不映射。按积分计费，单价见客户端；`inputPricePerM === 0` 时给 `free: true`。
+- 推理档位：目录 `reasoning_effort.options` 输出为 `variants`；没有合法档位的模型 `reasoning: false`。宿主选中的档位经 `x-magpie-effort` 写入请求体 `reasoning_effort`（未实测，见已知限制）。
+- 额度：`total_quota` 为负数或 `quota_enabled=false` 时显示「不限额」，不给 `balance`；有总量时画条，不写 `span`/`display`（`src/quota.mjs`）。
+- 计费：积分计费；额度窗口单位为「积分」。
 - 并发：没有 `maxConcurrency`；全档真实调用返回 HTTP 402 `insufficient_quota`，未取得并发样本。
 
 ## 已知限制
 
 - 积分计费：没有套餐、到期、自动续费；额度只有积分窗口。
+- 不限额度显示为「不限额」文字窗口，不显示数字。宿主按 `total_quota<0` 或 `quota_enabled=false` 判定为不限额度。
+- 图像/视频模型占用聊天列表名额：宿主把图像/视频模型也算进聊天模型列表（宿主 #2792），插件照目录列出，分组由宿主决定。
 - 无并发值：账号积分耗尽，未取得任何成功调用样本。
+- 推理档位与 `reasoning_effort` 未实测：账号积分耗尽，无法发真实请求。
 - 登录失效是 HTTP 200 信封 `{"code":401,"msg":"登录失效，请重新登录！"}`；插件映射为 401 与 `X-Magpie-Sign-In: expired`（`src/http.mjs`）。
 - 额度不足映射为 402 与 `X-Magpie-Sign-In: kept`（`src/http.mjs`）。
 - `glm-5.3-external` 输出上限 32000 是保守值，未实测到 128K。
 - 参考图以 data URL 直传 `graph_input`，未经上游验证；桌面端先传 COS 再发 `asset://`，直传是否被接受未知。
 - 宿主不轮询视频。插件在 `POST /v1/videos` 立即返回 `status: queued`。
 - 视频模型在供应商编辑器里只显示 id。插件条目带 `name`，但宿主没有视频名称表（`filmNames`），界面上看不到名称。这是宿主限制（`docs/parity.md`）。
+- 目录未下发 `contextLength`/`maxOutputTokens` 的聊天模型用保守值 32000/4096，并标 `tag: "限额未实测"`。
 - 本机导入三端：Windows DPAPI/AES-256-GCM、macOS Keychain/AES-128-CBC、Linux secret-tool/AES-128-CBC；其它平台返回明确失败项。
 - 附件：图片走 `image_url`；非图片由宿主拍平成文本，插件拿不到文件内容。
 - 通用代理只放行 `/api/llmproxy/`、`/zenstudio/api/`、`/zenvfx/api/`，其它路径返回 400。

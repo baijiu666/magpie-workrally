@@ -1,6 +1,6 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
-import { chat } from "./src/chat.mjs"
+import { EFFORT_HEADER, chat } from "./src/chat.mjs"
 import { EXPORT_ACTION, EXPORT_ACTION_ID, exportAccounts } from "./src/export-accounts.mjs"
 import { ERROR_TEXT, RallyError, baseHeaders, cookieHeader, errorResponse, failureFromResponse, request, sanitizeText } from "./src/http.mjs"
 import { importAccounts, methods } from "./src/login.mjs"
@@ -69,7 +69,14 @@ async function dispatchFetch(incoming, auth) {
   const verb = String(incoming.method ?? "POST").toUpperCase()
   const signal = incoming.signal
 
-  if (url.pathname.endsWith("/chat/completions")) return chat({ auth, body: await readJsonBody(incoming), signal })
+  if (url.pathname.endsWith("/chat/completions")) {
+    return chat({
+      auth,
+      body: await readJsonBody(incoming),
+      effort: incoming.headers.get(EFFORT_HEADER),
+      signal,
+    })
+  }
   if (url.pathname.endsWith("/images/generations")) return generateImages({ auth, body: await readJsonBody(incoming), signal })
   if (url.pathname.endsWith("/audio/speech")) return speech({ auth, body: await readJsonBody(incoming), signal })
   if (url.pathname.endsWith("/videos")) return createVideo({ auth, body: await readJsonBody(incoming), signal })
@@ -107,6 +114,10 @@ export function server() {
     provider: PROVIDER_ID,
     methods: [...methods],
     importFrom: "选择 magpie 导出的账号 JSON，或粘贴 Cookie 串",
+    importFroms: {
+      en: "Choose the accounts JSON magpie exported, or paste a cookie string",
+      zh: "选择 magpie 导出的账号 JSON，或粘贴 Cookie 串",
+    },
 
     async import(texts, { signal } = {}) {
       try {

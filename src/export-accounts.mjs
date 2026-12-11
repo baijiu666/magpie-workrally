@@ -8,7 +8,9 @@ export const EXPORT_ACTION_ID = "export-accounts"
 export const EXPORT_ACTION = Object.freeze({
   id: EXPORT_ACTION_ID,
   label: "导出账号",
+  labels: { en: "Export accounts", zh: "导出账号" },
   confirm: "导出包含有效登录凭据，确认导出？",
+  confirms: { en: "The file holds working sign-in credentials. Export it?", zh: "导出包含有效登录凭据，确认导出？" },
 })
 
 const CREDENTIAL_HINT = "（含有效登录凭据，请妥善保管）"

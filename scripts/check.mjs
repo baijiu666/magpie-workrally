@@ -120,6 +120,17 @@ if (hooks?.auth) {
   const labels = (hooks.auth.methods ?? []).map((method) => method.label)
   expect(labels.length > 0, "至少一个登录方式", "没有登录入口")
   expect(labels.every((label) => !/夸克|quark|chrome|chromium|edge/i.test(label)), "登录 label 不含浏览器名", `实际：${labels.join("、")}`)
+  const browserMethod = (hooks.auth.methods ?? []).find((method) => method.type === "oauth")
+  expect(
+    typeof browserMethod?.labels?.en === "string" && browserMethod.labels.en.trim().length > 0,
+    "浏览器登录带英文 labels",
+    "界面按语言取 labels",
+  )
+  expect(
+    typeof hooks.auth.importFroms?.en === "string" && typeof hooks.auth.importFroms?.zh === "string",
+    "auth.importFroms 带 en 与 zh",
+    "从文件导入的提示按语言显示",
+  )
   expect(typeof hooks.auth.import === "function", "实现 auth.import", "多账号导入依赖它")
   if (typeof hooks.auth.import === "function") {
     const originalFetch = globalThis.fetch
@@ -276,7 +287,52 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
     expect(builtModels.filter((entry) => entry.capabilities.output.image === true).length === 24, "运行时图像模型 24 条", "见 task-models.md §3.1")
     expect(builtModels.filter((entry) => entry.capabilities.output.video === true).length === 30, "运行时视频模型 30 条", "见 task-models.md §3.2")
     expect(builtModels.filter((entry) => entry.capabilities.output.audio === true).length === 2, "运行时音频模型 2 条", "见 task-models.md §3.3")
-    expect(builtModels.filter((entry) => entry.disabled === true).length === 0, "运行时无 disabled 模型", "能力 14/15 不列出")
+    expect(builtModels.every((entry) => !("disabled" in entry)), "运行时模型不带 disabled 字段", "宿主 Model 没有该字段，只过滤 status=deprecated")
+    const chatBuilt = builtModels.filter((entry) => entry.capabilities.output.text === true && entry.capabilities.output.image !== true && entry.capabilities.output.video !== true)
+    expect(chatBuilt.length === 8, "运行时聊天模型 8 条", `实际 ${chatBuilt.length}`)
+    expect(chatBuilt.every((entry) => entry.limit?.context > 0 && entry.limit?.output > 0), "聊天模型 limit 恒为正", "缺限额用保守值，不再标 disabled")
+    expect(chatBuilt.every((entry) => !("cost" in entry)), "聊天模型不输出 cost", "目录单价是渠道积分，宿主 cost 按美元/百万 token")
+    expect(chatBuilt.every((entry) => !("rate" in entry)), "聊天模型不输出 rate", "宿主把 rate 当每次请求的信用倍数")
+    const zeroPriceIds = chatRows
+      .filter((row) => row?.inputPricePerM !== null && row?.inputPricePerM !== undefined && row?.inputPricePerM !== "")
+      .filter((row) => Number(row.inputPricePerM) === 0)
+      .map((row) => row.id)
+    const freeIds = chatBuilt.filter((entry) => "free" in entry).map((entry) => entry.id)
+    expect(
+      JSON.stringify(freeIds) === JSON.stringify(zeroPriceIds),
+      "free 只来自 inputPricePerM === 0",
+      `期望 ${JSON.stringify(zeroPriceIds)}，实际 ${JSON.stringify(freeIds)}`,
+    )
+    const expectedEfforts = Object.fromEntries(
+      chatRows.map((row) => {
+        const options = Array.isArray(row?.reasoning_effort?.options) ? row.reasoning_effort.options : []
+        const reasoning = row?.supportsReasoning === true || row?.supportsReasoning === 1 || row?.supportsReasoning === "1" || row?.supportsReasoning === "true"
+        const whitelist = ["minimal", "low", "medium", "high", "xhigh", "max"]
+        const efforts = reasoning ? options.map((value) => String(value).toLowerCase()).filter((value, i, all) => whitelist.includes(value) && all.indexOf(value) === i) : []
+        return [row.id, efforts]
+      }),
+    )
+    for (const entry of chatBuilt) {
+      const expected = expectedEfforts[entry.id] ?? []
+      expect(
+        JSON.stringify(Object.keys(entry.variants ?? {})) === JSON.stringify(expected),
+        `聊天模型 ${entry.id} 的 variants 与目录档位一致`,
+        `期望 ${JSON.stringify(expected)}，实际 ${JSON.stringify(Object.keys(entry.variants ?? {}))}`,
+      )
+      expect(
+        entry.capabilities.reasoning === (expected.length > 0),
+        `聊天模型 ${entry.id} 的 reasoning 与档位一致`,
+        `档位 ${expected.length} 个，reasoning=${entry.capabilities.reasoning}`,
+      )
+    }
+    const withVariants = chatBuilt.filter((entry) => entry.variants && Object.keys(entry.variants).length > 0)
+    expect(withVariants.length === 3, "3 个聊天模型带推理档位", `实际 ${withVariants.length}（deepseek-v4.1-flash-official / glm-5.3-flash-external / glm-5.3-external）`)
+    const unmeasured = modelsModule._internal.chatModelEntry({ id: "no-limit-model" })
+    expect(
+      unmeasured.limit?.context === 32000 && unmeasured.limit?.output === 4096 && unmeasured.tag === modelsModule._internal.unmeasuredLimitTag,
+      "缺限额的聊天模型给保守值并标限额未实测",
+      `实际 ${JSON.stringify({ limit: unmeasured.limit, tag: unmeasured.tag })}`,
+    )
     const unnamedEntries = builtModels.filter((entry) => entry.tag === "未命名")
     const unnamedReadableIds = unnamedEntries.filter((entry) => !modelsModule._internal.isOpaqueId(entry.id))
     const missingTagIds = builtModels.filter(
@@ -312,6 +368,73 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
   }
 } else {
   expect(false, "测试 fixture 存在", "缺 tests/fixtures/desktop-models.raw.json 或 task-models.response.json")
+}
+
+const quotaPath = join(ROOT, "src", "quota.mjs")
+if (existsSync(quotaPath)) {
+  const quotaModule = await import(pathToFileURL(quotaPath).href)
+  const originalFetch = globalThis.fetch
+  const quotaEnvelope = (response) =>
+    new Response(JSON.stringify({ retCode: 0, error: { code: 0, message: "" }, response }), {
+      status: 200,
+      headers: { "content-type": "application/json; charset=utf-8" },
+    })
+  const stubQuota = (routes) => {
+    globalThis.fetch = async (input, init = {}) => {
+      const request = new Request(input, init)
+      return routes[`${request.method} ${new URL(request.url).pathname}`]()
+    }
+  }
+  try {
+    stubQuota({
+      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: -1, used_amount: 0 } }),
+      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({ balance: 0 }),
+      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+    })
+    const unlimited = await quotaModule.usage({ auth: { cookie: "a=b" } })
+    expect(
+      unlimited.windows.length === 1 && unlimited.windows[0].display === "不限额" && !("balance" in unlimited.windows[0]),
+      "不限额度显示「不限额」，不给 balance",
+      `实际 ${JSON.stringify(unlimited.windows)}`,
+    )
+
+    stubQuota({
+      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: 100, used_amount: 40 } }),
+      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({ balance: 60 }),
+      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+    })
+    const counted = await quotaModule.usage({ auth: { cookie: "a=b" } })
+    const countedWindow = counted.windows[0] ?? {}
+    expect(
+      countedWindow.limit === 100 && countedWindow.amount === 40 && !("span" in countedWindow) && !("display" in countedWindow),
+      "有总量时画条，不输出 span 与 display",
+      `实际 ${JSON.stringify(countedWindow)}`,
+    )
+  } catch (error) {
+    expect(false, "额度窗口可构建", String(error?.message ?? error))
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+} else {
+  expect(false, "src/quota.mjs 存在", "额度卡片依赖它")
+}
+
+const exportPath = join(ROOT, "src", "export-accounts.mjs")
+if (existsSync(exportPath)) {
+  const { EXPORT_ACTION, EXPORT_ACTION_ID } = await import(pathToFileURL(exportPath).href)
+  expect(EXPORT_ACTION?.id === EXPORT_ACTION_ID, "导出动作 id 一致", `实际 ${EXPORT_ACTION?.id}`)
+  expect(
+    typeof EXPORT_ACTION?.labels?.en === "string" && typeof EXPORT_ACTION?.labels?.zh === "string",
+    "导出动作带 en/zh labels",
+    "界面按语言取 labels",
+  )
+  expect(
+    typeof EXPORT_ACTION?.confirms?.en === "string" && typeof EXPORT_ACTION?.confirms?.zh === "string",
+    "导出动作带 en/zh confirms",
+    "确认框按语言显示",
+  )
+} else {
+  expect(false, "src/export-accounts.mjs 存在", "导出账号依赖它")
 }
 
 const changelogPath = join(ROOT, "CHANGELOG.md")
