@@ -1,0 +1,59 @@
+# magpie-workrally
+
+把 WorkRally 接入 magpie。运行期纯 HTTP，不启动常驻浏览器。
+
+## 能力
+
+- 聊天：8 个聊天模型，OpenAI 兼容 SSE 字节原样透传，流式补 `stream_options.include_usage`（`src/chat.mjs`）。
+- 生图：`POST /v1/images/generations`，24 个图像模型，提交→轮询→取资产（`src/tasks.mjs` 的 `generateImages`）。
+- 视频：30 个视频模型。`POST /v1/videos` 起任务，`GET /v1/videos/{id}` 查状态，`GET /v1/videos/{id}/content` 取字节（`src/tasks.mjs`）。
+- 语音：`POST /v1/audio/speech`，2 个 TTS 模型，返回 `audio/*` 字节（`src/tasks.mjs` 的 `speech`）。
+- 额度：`Billing/GetCorpTotalQuota`、`Billing/GetBalance`、`Billing/GetCorpQuotaMode`（`src/quota.mjs`）。
+- 登录：浏览器登录 + 从本机导入（`src/login.mjs`）。
+- 导出账号：卡片动作写到 `~/Downloads/magpie-workrally-accounts-<时间戳>.json`，POSIX 0600。
+
+## 使用
+
+1. 在 magpie 里添加本插件。
+2. 登录：选「浏览器登录」，或「从本机导入」读取 WorkRally 客户端 Cookie。
+3. 选模型聊天。生图、视频、语音由宿主按模型能力路由到插件。
+
+## 模型与计费
+
+目录共 70 条：8 聊天 + 24 图像 + 30 视频 + 8 音频（`src/models.mjs`）。
+
+- 聊天目录：`GET /api/wuji/desktopModels`。
+- 任务目录：`TaskTrafficOrchestrator/GetTaskModelList`；图像能力 1/2，视频能力 4/5/6/16/19/101（`docs/reverse/workrally/task-models.md` §3）。
+- 音频：能力 12/106 是 TTS，2 个可用（`p9n5s51633`、`zquqqkc036`），走 `/v1/audio/speech`。
+- 6 个音频模型标 `disabled`：能力 14（音色克隆、苏宝音乐）与 15（音乐生成）。它们不是 `/v1/audio/speech` 的 `{model,input,voice}` 形状，宿主按 disabled 隐藏。
+- 输出上限按实测：`doubao-seed-2-0-lite-260428` 写 33115（`src/models.mjs` 的 `MEASURED_OUTPUT_TOKENS`）。
+- 视觉按实测：`hy4` 写 true，`minimax-m3-external` 写 false。
+- 计费：积分计费，无倍率；额度窗口单位为「积分」。
+- 并发：没有 `maxConcurrency`；全档真实调用返回 HTTP 402 `insufficient_quota`，未取得并发样本。
+
+## 已知限制
+
+- 积分计费：没有套餐、到期、自动续费；额度只有积分窗口。
+- 无并发值：账号积分耗尽，未取得任何成功调用样本。
+- 登录失效是 HTTP 200 信封 `{"code":401,"msg":"登录失效，请重新登录！"}`；插件映射为 401 与 `X-Magpie-Sign-In: expired`（`src/http.mjs`）。
+- 额度不足映射为 402 与 `X-Magpie-Sign-In: kept`（`src/http.mjs`）。
+- `glm-5.3-external` 输出上限 32000 是保守值，未实测到 128K。
+- 参考图以 data URL 直传 `graph_input`，未经上游验证；桌面端先传 COS 再发 `asset://`，直传是否被接受未知。
+- 宿主不轮询视频。插件在 `POST /v1/videos` 立即返回 `status: queued`。
+- 本机导入三端：Windows DPAPI/AES-256-GCM、macOS Keychain/AES-128-CBC、Linux secret-tool/AES-128-CBC；其它平台返回明确失败项。
+- 附件：图片走 `image_url`；非图片由宿主拍平成文本，插件拿不到文件内容。
+- 通用代理只放行 `/api/llmproxy/`、`/zenstudio/api/`、`/zenvfx/api/`，其它路径返回 400。
+
+## 测试
+
+```bash
+node --test "tests/*.test.mjs"
+node scripts/check.mjs .
+node --check index.mjs
+```
+
+`tests/` 覆盖清单、入口、登录、错误映射、额度、模型、聊天、任务，以及 5 条属性不变量（每条 600 例）。结果见 `CHANGELOG.md` 与 `docs/parity.md`。
+
+## 许可
+
+MIT。

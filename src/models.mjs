@@ -1,0 +1,217 @@
+import { SERVER } from "./manifest.mjs"
+import { RallyError, failureFromResponse, request, trpc } from "./http.mjs"
+
+const CHAT_MODELS_PATH = "/api/wuji/desktopModels"
+const CHAT_COMPLETION_URL = "/api/llmproxy/chat/completions"
+const IMAGE_GENERATION_URL = "/v1/images/generations"
+const VIDEO_GENERATION_URL = "/v1/videos"
+const AUDIO_SPEECH_URL = "/v1/audio/speech"
+const OPENAI_COMPATIBLE = "@ai-sdk/openai-compatible"
+const TASK_MODEL_CAPABILITIES = [1, 2, 4, 5, 6, 16, 19, 101, 12, 14, 15, 106]
+const IMAGE_CAPABILITIES = new Set([1, 2])
+const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
+const SPEECH_CAPABILITIES = new Set([12, 106])
+const UNSUPPORTED_AUDIO_CAPABILITIES = new Set([14, 15])
+const RATE_BASE = 66.66
+const MIN_RATE = 0.01
+const TASK_MODEL_SERVICE = "TaskTrafficOrchestrator"
+const TASK_MODEL_METHOD = "GetTaskModelList"
+
+const MEASURED_OUTPUT_TOKENS = Object.freeze({
+  "hy4-flash": 19499,
+  hy4: 64000,
+  "deepseek-v4.1-flash-official": 128000,
+  "doubao-seed-2-0-lite-260428": 33115,
+  "glm-5.3-flash-external": 107888,
+  "glm-5.3-external": 32000,
+  "minimax-m3-external": 128000,
+  "MiniMax-M4": 60000,
+})
+
+const MEASURED_VISION = Object.freeze({
+  "hy4-flash": true,
+  hy4: true,
+  "deepseek-v4.1-flash-official": true,
+  "doubao-seed-2-0-lite-260428": true,
+  "glm-5.3-flash-external": true,
+  "glm-5.3-external": false,
+  "minimax-m3-external": false,
+  "MiniMax-M4": true,
+})
+
+function positiveInteger(value) {
+  const number = Number(value)
+  return Number.isInteger(number) && number > 0 ? number : 0
+}
+
+function toBooleanFlag(value) {
+  return value === true || value === 1 || value === "true" || value === "1"
+}
+
+function displayNameOf(row, fallback) {
+  for (const candidate of [row?.web_show_name, row?.name]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
+  }
+  return fallback
+}
+
+function pricingOf(rawPrice) {
+  if (rawPrice === undefined || rawPrice === null || rawPrice === "") return {}
+  const price = Number(rawPrice)
+  if (!Number.isFinite(price) || price < 0) return {}
+  if (price === 0) return { free: true }
+  return { rate: Number(Math.max(price / RATE_BASE, MIN_RATE).toFixed(2)) }
+}
+
+function chatModelEntry(row) {
+  const id = String(row?.id ?? "").trim()
+  if (!id) return null
+  const context = positiveInteger(row?.contextLength)
+  const output = MEASURED_OUTPUT_TOKENS[id] ?? positiveInteger(row?.maxOutputTokens)
+  const vision = MEASURED_VISION[id] ?? toBooleanFlag(row?.supportsImages)
+  const entry = {
+    id,
+    name: displayNameOf(row, id),
+    api: { id, url: CHAT_COMPLETION_URL, npm: OPENAI_COMPATIBLE },
+    capabilities: {
+      reasoning: toBooleanFlag(row?.supportsReasoning),
+      toolcall: toBooleanFlag(row?.supportsTools),
+      attachment: false,
+      input: { text: true, image: vision },
+      output: { text: true },
+    },
+    ...pricingOf(row?.inputPricePerM),
+  }
+  if (context && output) entry.limit = { context, output }
+  else entry.disabled = true
+  return entry
+}
+
+function capabilityNumbersOf(row) {
+  if (!Array.isArray(row?.capabilities)) return []
+  return row.capabilities.map(Number).filter((value) => Number.isFinite(value))
+}
+
+function audioModelEntry(id, name, disabled) {
+  return {
+    id,
+    name,
+    api: { id, url: AUDIO_SPEECH_URL, npm: OPENAI_COMPATIBLE },
+    capabilities: {
+      reasoning: false,
+      toolcall: false,
+      attachment: false,
+      input: { text: true },
+      output: { audio: true, text: false },
+    },
+    modalities: { output: ["audio"] },
+    ...(disabled ? { disabled: true } : {}),
+  }
+}
+
+function taskModelEntry(row) {
+  const id = String(row?.id ?? "").trim()
+  if (!id) return null
+  const capabilities = capabilityNumbersOf(row)
+  const isImage = capabilities.some((value) => IMAGE_CAPABILITIES.has(value))
+  const isVideo = capabilities.some((value) => VIDEO_CAPABILITIES.has(value))
+  const isSpeech = capabilities.some((value) => SPEECH_CAPABILITIES.has(value))
+  const isUnsupportedAudio = capabilities.some((value) => UNSUPPORTED_AUDIO_CAPABILITIES.has(value))
+  if (!isImage && !isVideo && !isSpeech && !isUnsupportedAudio) return null
+  const name = displayNameOf(row, id)
+  if (isImage) {
+    return {
+      id,
+      name,
+      api: { id, url: IMAGE_GENERATION_URL, npm: OPENAI_COMPATIBLE },
+      capabilities: {
+        reasoning: false,
+        toolcall: false,
+        attachment: false,
+        input: { text: true },
+        output: { image: true, text: false },
+      },
+      modalities: { output: ["image"] },
+    }
+  }
+  if (isVideo) {
+    return {
+      id,
+      name,
+      api: { id, url: VIDEO_GENERATION_URL, npm: OPENAI_COMPATIBLE },
+      capabilities: {
+        reasoning: false,
+        toolcall: false,
+        attachment: false,
+        input: { text: true },
+        output: { video: true, text: false },
+      },
+      modalities: { output: ["video"] },
+    }
+  }
+  return audioModelEntry(id, name, !isSpeech)
+}
+
+function parseJson(text) {
+  try {
+    return JSON.parse(String(text ?? ""))
+  } catch {
+    return null
+  }
+}
+
+async function fetchChatModels({ auth, signal }) {
+  const response = await request({ auth, path: CHAT_MODELS_PATH, method: "GET", baseURL: SERVER, signal })
+  if (!response.ok) throw failureFromResponse(response, parseJson(await response.text().catch(() => "")))
+  const payload = await response.json().catch(() => null)
+  const code = Number(payload?.code ?? 0)
+  if (Number.isFinite(code) && code !== 0) throw failureFromResponse(response, payload)
+  const rows = Array.isArray(payload) ? payload : Array.isArray(payload?.data) ? payload.data : []
+  const entries = rows.map(chatModelEntry).filter(Boolean)
+  if (entries.length === 0) throw new RallyError("模型目录为空", { status: 502, code: "empty_catalog" })
+  return entries
+}
+
+function taskModelRows(payload) {
+  const response = payload?.response && typeof payload.response === "object" ? payload.response : payload
+  return Array.isArray(response?.models) ? response.models : []
+}
+
+async function fetchTaskModels({ auth, signal }) {
+  const payload = await trpc({
+    auth,
+    service: TASK_MODEL_SERVICE,
+    method: TASK_MODEL_METHOD,
+    body: { model_capabilities: TASK_MODEL_CAPABILITIES },
+    signal,
+  })
+  const entries = taskModelRows(payload).map(taskModelEntry).filter(Boolean)
+  if (entries.length === 0) throw new RallyError("任务模型目录为空", { status: 502, code: "empty_catalog" })
+  return entries
+}
+
+export async function listModels({ auth, signal }) {
+  const chatModels = await fetchChatModels({ auth, signal })
+  try {
+    const taskModels = await fetchTaskModels({ auth, signal })
+    return [...chatModels, ...taskModels]
+  } catch (error) {
+    if (signal?.aborted) throw error
+    chatModels[Symbol.for("magpie.fellBack")] = true
+    chatModels[Symbol.for("magpie.fellBackWhy")] = "任务模型目录获取失败，仅显示聊天模型"
+    return chatModels
+  }
+}
+
+export const _internal = {
+  chatModelEntry,
+  taskModelEntry,
+  audioModelEntry,
+  pricingOf,
+  chatModelsPath: CHAT_MODELS_PATH,
+  taskModelCapabilities: TASK_MODEL_CAPABILITIES,
+  speechCapabilities: [...SPEECH_CAPABILITIES],
+  unsupportedAudioCapabilities: [...UNSUPPORTED_AUDIO_CAPABILITIES],
+  measuredOutputTokens: MEASURED_OUTPUT_TOKENS,
+  measuredVision: MEASURED_VISION,
+}

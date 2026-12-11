@@ -1,0 +1,232 @@
+import test, { afterEach } from "node:test"
+import assert from "node:assert/strict"
+import { readFileSync } from "node:fs"
+
+import { _internal as modelsInternal } from "../src/models.mjs"
+import { failureFromResponse, errorResponse } from "../src/http.mjs"
+import { chat } from "../src/chat.mjs"
+
+const CASE_COUNT = 600
+const TASKS_SOURCE_URL = new URL("../src/tasks.mjs", import.meta.url)
+const TASK_CATALOG = JSON.parse(readFileSync(new URL("./fixtures/task-models.response.json", import.meta.url), "utf8"))
+const DESKTOP_CATALOG = JSON.parse(readFileSync(new URL("./fixtures/desktop-models.raw.json", import.meta.url), "utf8"))
+
+const IMAGE_CAPABILITIES = new Set([1, 2])
+const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
+const ORIGINAL_FETCH = globalThis.fetch
+
+afterEach(() => {
+  globalThis.fetch = ORIGINAL_FETCH
+})
+
+function makeRandom(seed) {
+  let state = seed >>> 0
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0
+    let t = Math.imul(state ^ (state >>> 15), 1 | state)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+function randomInteger(random, min, max) {
+  return min + Math.floor(random() * (max - min + 1))
+}
+
+function pick(random, values) {
+  return values[randomInteger(random, 0, values.length - 1)]
+}
+
+function randomBytes(random, maxLength = 240) {
+  const length = randomInteger(random, 0, maxLength)
+  const bytes = Buffer.alloc(length)
+  for (let index = 0; index < length; index += 1) bytes[index] = randomInteger(random, 0, 255)
+  return bytes
+}
+
+async function loadTasksInternals() {
+  const source = readFileSync(TASKS_SOURCE_URL, "utf8")
+  const sourceDirectory = new URL("./", TASKS_SOURCE_URL)
+  const transformed =
+    source.replace(/from\s+"(\.\/[^"]+)"/g, (_, specifier) => `from "${new URL(specifier, sourceDirectory).href}"`) +
+    "\nexport { collectTaskOutcomes, dimensionsOf }\n"
+  return import(`data:text/javascript;base64,${Buffer.from(transformed).toString("base64")}`)
+}
+
+const tasksInternals = await loadTasksInternals()
+
+function envelope(response) {
+  return new Response(JSON.stringify({ retCode: 0, error: { code: 0, message: "" }, response }), {
+    status: 200,
+    headers: { "content-type": "application/json; charset=utf-8" },
+  })
+}
+
+function randomPayload(random) {
+  const code = pick(random, [
+    undefined,
+    null,
+    0,
+    401,
+    402,
+    403,
+    429,
+    "401",
+    "402",
+    "403",
+    "insufficient_quota",
+    "quota_exceeded",
+    randomInteger(random, -10, 600),
+  ])
+  const message = pick(random, ["", "登录失效，请重新登录！", "积分不足", "当前登录IP不支持该应用", "上游返回错误", "  含 空格  "])
+  switch (randomInteger(random, 0, 5)) {
+    case 0:
+      return {}
+    case 1:
+      return code === undefined ? {} : { code }
+    case 2:
+      return { msg: message }
+    case 3:
+      return { error: { code, message } }
+    case 4:
+      return { code, msg: message }
+    default:
+      return { retCode: code, message }
+  }
+}
+
+test("错误映射是全函数且幂等", async () => {
+  const random = makeRandom(20261211)
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const status = randomInteger(random, 100, 599)
+    const payload = randomPayload(random)
+    const first = errorResponse(failureFromResponse({ status }, payload))
+    const second = errorResponse(failureFromResponse({ status }, payload))
+    assert.ok(Number.isInteger(first.status), `case ${index}: 状态码必须是整数`)
+    assert.ok(first.status >= 400 && first.status <= 599, `case ${index}: 状态码越界 ${first.status}`)
+    assert.equal(second.status, first.status, `case ${index}: 状态码不幂等`)
+    assert.equal(await second.text(), await first.text(), `case ${index}: 错误体不幂等`)
+  }
+})
+
+test("SSE 透传是逐字节恒等", async () => {
+  const originalFetch = globalThis.fetch
+  let nextBody = Buffer.alloc(0)
+  globalThis.fetch = async () => new Response(nextBody, { status: 200, headers: { "content-type": "text/event-stream" } })
+  try {
+    const random = makeRandom(7001)
+    for (let index = 0; index < CASE_COUNT; index += 1) {
+      nextBody = randomBytes(random)
+      const response = await chat({ auth: { cookie: "a=b" }, body: { model: "hy4", stream: true, messages: [] } })
+      const received = Buffer.from(await response.arrayBuffer())
+      assert.equal(received.length, nextBody.length, `case ${index}: 长度不同`)
+      assert.equal(Buffer.compare(received, nextBody), 0, `case ${index}: 字节不同`)
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+  }
+})
+
+test("size 解析与 width/height 互逆", () => {
+  const random = makeRandom(424242)
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const width = randomInteger(random, 32, 4096)
+    const height = randomInteger(random, 32, 4096)
+    const parsed = tasksInternals.dimensionsOf(`${width}x${height}`, { width: 1, height: 1 })
+    assert.equal(parsed.width, width, `case ${index}: width`)
+    assert.equal(parsed.height, height, `case ${index}: height`)
+    assert.equal(`${parsed.width}x${parsed.height}`, `${width}x${height}`, `case ${index}: 拼回原串`)
+  }
+})
+
+test("轮询退避单调不减且封顶 10000", async () => {
+  const originalFetch = globalThis.fetch
+  const originalSetTimeout = globalThis.setTimeout
+  const originalClearTimeout = globalThis.clearTimeout
+  const delays = []
+  globalThis.setTimeout = (callback, milliseconds) => {
+    delays.push(milliseconds)
+    queueMicrotask(callback)
+    return 0
+  }
+  globalThis.clearTimeout = () => {}
+  try {
+    const random = makeRandom(99991)
+    for (let index = 0; index < CASE_COUNT; index += 1) {
+      const pollCount = randomInteger(random, 1, 25)
+      let reads = 0
+      delays.length = 0
+      globalThis.fetch = async () => {
+        reads += 1
+        const state = reads < pollCount ? "state_in_queue" : "state_finished"
+        return envelope({ task: { business_state: state } })
+      }
+      const { unresolved } = await tasksInternals.collectTaskOutcomes({ auth: {}, taskIds: ["task"], signal: undefined })
+      assert.equal(unresolved.size, 0, `case ${index}: 轮询未结束`)
+      assert.equal(delays.length, pollCount, `case ${index}: 退避次数`)
+      assert.equal(delays[0], 2000, `case ${index}: 首次退避`)
+      for (let step = 1; step < delays.length; step += 1) {
+        assert.ok(delays[step] <= 10000, `case ${index}: 超过封顶 ${delays[step]}`)
+        assert.ok(delays[step] >= delays[step - 1], `case ${index}: 退避减小`)
+        assert.equal(delays[step], Math.min(delays[step - 1] * 2, 10000), `case ${index}: 退避不按两倍增长`)
+      }
+    }
+  } finally {
+    globalThis.fetch = originalFetch
+    globalThis.setTimeout = originalSetTimeout
+    globalThis.clearTimeout = originalClearTimeout
+  }
+})
+
+test("模型构造总数守恒，每条恰好一个主输出类型", () => {
+  const random = makeRandom(31337)
+  const taskRows = TASK_CATALOG.response.models
+  const chatRows = DESKTOP_CATALOG.data
+  const chatEntries = chatRows.map(modelsInternal.chatModelEntry).filter(Boolean)
+  assert.equal(chatEntries.length, 8)
+
+  const categoryOf = (row) => {
+    const capabilities = (row.capabilities ?? []).map(Number)
+    if (capabilities.some((value) => IMAGE_CAPABILITIES.has(value))) return "image"
+    if (capabilities.some((value) => VIDEO_CAPABILITIES.has(value))) return "video"
+    return "audio"
+  }
+
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const taskSubset = taskRows.filter(() => random() < 0.6)
+    const expected = { image: 0, video: 0, audio: 0 }
+    for (const row of taskSubset) expected[categoryOf(row)] += 1
+
+    const taskEntries = taskSubset.map(modelsInternal.taskModelEntry).filter(Boolean)
+    assert.equal(taskEntries.length, expected.image + expected.video + expected.audio, `case ${index}: 任务条目数不守恒`)
+
+    const output = [...chatEntries, ...taskEntries]
+    assert.equal(
+      output.length,
+      8 + expected.image + expected.video + expected.audio,
+      `case ${index}: 总条数不守恒`,
+    )
+    assert.equal(
+      output.filter((entry) => entry.capabilities.output.image === true).length,
+      expected.image,
+      `case ${index}: 图像条数不守恒`,
+    )
+    assert.equal(
+      output.filter((entry) => entry.capabilities.output.video === true).length,
+      expected.video,
+      `case ${index}: 视频条数不守恒`,
+    )
+    assert.equal(
+      output.filter((entry) => entry.capabilities.output.audio === true).length,
+      expected.audio,
+      `case ${index}: 音频条数不守恒`,
+    )
+
+    for (const entry of output) {
+      const primaryOutputs = Object.entries(entry.capabilities.output)
+        .filter(([, enabled]) => enabled === true)
+        .map(([kind]) => kind)
+      assert.equal(primaryOutputs.length, 1, `case ${index}: ${entry.id} 主输出类型不唯一：${primaryOutputs.join("、")}`)
+    }
+  }
+})
