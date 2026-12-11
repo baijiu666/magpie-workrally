@@ -190,16 +190,21 @@ async function fetchTaskModels({ auth, signal }) {
   return entries
 }
 
+function modelsById(models) {
+  return Object.fromEntries(models.map((model) => [model.id, model]))
+}
+
 export async function listModels({ auth, signal }) {
   const chatModels = await fetchChatModels({ auth, signal })
   try {
     const taskModels = await fetchTaskModels({ auth, signal })
-    return [...chatModels, ...taskModels]
+    return modelsById([...chatModels, ...taskModels])
   } catch (error) {
     if (signal?.aborted) throw error
-    chatModels[Symbol.for("magpie.fellBack")] = true
-    chatModels[Symbol.for("magpie.fellBackWhy")] = "任务模型目录获取失败，仅显示聊天模型"
-    return chatModels
+    const models = modelsById(chatModels)
+    models[Symbol.for("magpie.fellBack")] = true
+    models[Symbol.for("magpie.fellBackWhy")] = "任务模型目录获取失败，仅显示聊天模型"
+    return models
   }
 }
 
@@ -207,6 +212,7 @@ export const _internal = {
   chatModelEntry,
   taskModelEntry,
   audioModelEntry,
+  modelsById,
   pricingOf,
   chatModelsPath: CHAT_MODELS_PATH,
   taskModelCapabilities: TASK_MODEL_CAPABILITIES,

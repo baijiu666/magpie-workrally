@@ -1,5 +1,26 @@
 # 更新记录
 
+## 0.1.1 — 2026-12-11
+
+修正宿主契约错误：`provider.models` 必须返回以模型 id 为键的对象，不返回数组。
+
+改了什么：
+
+- `src/models.mjs` 的 `listModels()` 内部继续按数组构造，返回前用 `modelsById()` 转成 `Object.fromEntries(models.map((model) => [model.id, model]))`。
+- 回退标记 `Symbol.for("magpie.fellBack")` 与 `Symbol.for("magpie.fellBackWhy")` 改设在返回的对象上。
+- `index.mjs` 的 `provider.models` 直接把 `listModels()` 返回值交给宿主，不转数组。
+- `scripts/check.mjs` 与 `tests/models.test.mjs` 改按对象读取；新增「键等于条目 id」「键不含纯数字下标」断言。
+- `tests/properties.test.mjs` 新增不变量：模型映射的键恒等于条目真实 id，600 例随机。
+
+原因：宿主 `internal/plugin/host.js:2775` 用 `Object.entries` 遍历 `provider.models`，返回数组时键是 `"0"`、`"1"`，`{ ...m, id: k }` 把真实 id 覆盖成下标。线上后果：`plugin-providers.json` 里 `"id":"0"`、`"apiId":"hy4-flash"`，界面把下标显示在模型名后。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 68 项通过
+node scripts/check.mjs .          # 通过 126 · 失败 0
+```
+
 ## 0.1.0 — 2026-12-11
 
 首个版本。

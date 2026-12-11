@@ -230,3 +230,27 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
     }
   }
 })
+
+test("模型映射的键恒等于条目真实 id，且不出现数组下标键", () => {
+  const random = makeRandom(90210)
+  const SUFFIX_ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789-_."
+  const randomId = () => {
+    let id = pick(random, "abcdefghijklmnopqrstuvwxyz")
+    const length = randomInteger(random, 0, 23)
+    for (let index = 0; index < length; index += 1) id += pick(random, SUFFIX_ALPHABET)
+    return id
+  }
+
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const ids = new Set()
+    const size = randomInteger(random, 1, 40)
+    while (ids.size < size) ids.add(randomId())
+    const entries = [...ids].map((id) => ({ id, name: id }))
+    const map = modelsInternal.modelsById(entries)
+    assert.equal(Object.keys(map).length, entries.length, `case ${index}: 条数不守恒`)
+    for (const [key, value] of Object.entries(map)) {
+      assert.equal(key, value.id, `case ${index}: 键 ${key} 与条目 id ${value.id} 不一致`)
+      assert.equal(/^\d+$/.test(key), false, `case ${index}: 出现下标键 ${key}`)
+    }
+  }
+})

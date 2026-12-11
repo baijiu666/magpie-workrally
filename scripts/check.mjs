@@ -257,11 +257,18 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
   }
   try {
     const built = await modelsModule.listModels({ auth: { cookie: "koa:sess=a; zaccesstoken=b" } })
-    expect(built.length === 70, "运行时模型目录 70 条", `实际 ${built.length}`)
-    expect(built.filter((entry) => entry.capabilities.output.image === true).length === 24, "运行时图像模型 24 条", "见 task-models.md §3.1")
-    expect(built.filter((entry) => entry.capabilities.output.video === true).length === 30, "运行时视频模型 30 条", "见 task-models.md §3.2")
-    expect(built.filter((entry) => entry.capabilities.output.audio === true).length === 8, "运行时音频模型 8 条", "见 task-models.md §3.3")
-    expect(built.filter((entry) => entry.disabled === true).length === 6, "运行时 disabled 模型 6 条", "能力 14/15")
+    const builtModels = Object.values(built)
+    const builtKeys = Object.keys(built)
+    const misalignedKeys = builtKeys.filter((key) => built[key].id !== key)
+    const indexKeys = builtKeys.filter((key) => /^\d+$/.test(key))
+    expect(!Array.isArray(built), "运行时模型目录是以 id 为键的对象", "宿主按 Object.entries 取键，数组下标会顶掉真实 id")
+    expect(builtKeys.length === 70, "运行时模型目录 70 条", `实际 ${builtKeys.length}`)
+    expect(misalignedKeys.length === 0, "运行时模型键等于条目 id", `不一致：${misalignedKeys.slice(0, 5).join("、")}`)
+    expect(indexKeys.length === 0, "运行时模型键不含纯数字下标", `命中：${indexKeys.slice(0, 5).join("、")}`)
+    expect(builtModels.filter((entry) => entry.capabilities.output.image === true).length === 24, "运行时图像模型 24 条", "见 task-models.md §3.1")
+    expect(builtModels.filter((entry) => entry.capabilities.output.video === true).length === 30, "运行时视频模型 30 条", "见 task-models.md §3.2")
+    expect(builtModels.filter((entry) => entry.capabilities.output.audio === true).length === 8, "运行时音频模型 8 条", "见 task-models.md §3.3")
+    expect(builtModels.filter((entry) => entry.disabled === true).length === 6, "运行时 disabled 模型 6 条", "能力 14/15")
   } catch (error) {
     expect(false, "运行时模型目录可构建", String(error?.message ?? error))
   } finally {
