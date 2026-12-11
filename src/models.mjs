@@ -1,22 +1,23 @@
+import { CAPABILITIES, PATHS } from "./config.mjs"
 import { SERVER } from "./manifest.mjs"
 import { RallyError, failureFromResponse, request, trpc } from "./http.mjs"
 
-const CHAT_MODELS_PATH = "/api/wuji/desktopModels"
-const CHAT_COMPLETION_URL = "/api/llmproxy/chat/completions"
-const IMAGE_GENERATION_URL = "/v1/images/generations"
-const VIDEO_GENERATION_URL = "/v1/videos"
-const AUDIO_SPEECH_URL = "/v1/audio/speech"
 const OPENAI_COMPATIBLE = "@ai-sdk/openai-compatible"
-const TASK_MODEL_CAPABILITIES = [1, 2, 4, 5, 6, 16, 19, 101, 12, 106]
-const IMAGE_CAPABILITIES = new Set([1, 2])
-const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
-const SPEECH_CAPABILITIES = new Set([12, 106])
 const UNNAMED_TAG = "未命名"
 const UNMEASURED_LIMIT_TAG = "限额未实测"
+const BILLING_TAG = "积分计费"
 const CONSERVATIVE_LIMIT = Object.freeze({ context: 32000, output: 4096 })
 const REASONING_EFFORTS = Object.freeze(["minimal", "low", "medium", "high", "xhigh", "max"])
 const TASK_MODEL_SERVICE = "TaskTrafficOrchestrator"
 const TASK_MODEL_METHOD = "GetTaskModelList"
+
+const EMBEDDING_MODELS = Object.freeze([
+  Object.freeze({ id: "text-embedding-ada-002", context: 8191 }),
+  Object.freeze({ id: "bge-large-zh", context: 512 }),
+  Object.freeze({ id: "text-embedding-3-small", context: 8191 }),
+])
+
+export const DEFAULT_EMBEDDING_MODEL = "text-embedding-ada-002"
 
 const MEASURED_OUTPUT_TOKENS = Object.freeze({
   "hy4-flash": 19499,
@@ -61,18 +62,13 @@ function isOpaqueId(value) {
   return DIGIT_ONLY_ID.test(text) || text.length >= BARE_TOKEN_MIN_LENGTH
 }
 
-function firstSentence(text) {
-  const value = String(text ?? "").trim()
-  if (!value) return ""
-  return value.split(/[。！？!?\n]/)[0].trim()
-}
-
 function modelNameOf(row, id) {
+  const description = row?.描述 ?? row?.describe ?? row?.description
   const candidates = [
     row?.web_show_name,
     row?.name,
     row?.en_name,
-    firstSentence(row?.描述 ?? row?.describe ?? row?.description),
+    typeof description === "string" ? description.trim() : "",
   ]
   for (const candidate of candidates) {
     if (typeof candidate !== "string") continue
@@ -110,11 +106,12 @@ function chatModelEntry(row) {
   const listedOutput = MEASURED_OUTPUT_TOKENS[id] ?? positiveInteger(row?.maxOutputTokens)
   const vision = MEASURED_VISION[id] ?? toBooleanFlag(row?.supportsImages)
   const { name, tag } = modelNameOf(row, id)
+  const freeMark = freeMarkOf(row)
   const efforts = reasoningEffortsOf(row)
   const entry = {
     id,
     name,
-    api: { id, url: CHAT_COMPLETION_URL, npm: OPENAI_COMPATIBLE },
+    api: { id, url: PATHS.chatCompletions, npm: OPENAI_COMPATIBLE },
     limit: {
       context: listedContext || CONSERVATIVE_LIMIT.context,
       output: listedOutput || CONSERVATIVE_LIMIT.output,
@@ -122,14 +119,15 @@ function chatModelEntry(row) {
     capabilities: {
       reasoning: efforts.length > 0,
       toolcall: toBooleanFlag(row?.supportsTools),
-      attachment: false,
       input: { text: true, image: vision },
       output: { text: true },
     },
-    ...freeMarkOf(row),
+    ...freeMark,
   }
   if (efforts.length > 0) entry.variants = Object.fromEntries(efforts.map((effort) => [effort, {}]))
-  const effectiveTag = !listedContext || !listedOutput ? UNMEASURED_LIMIT_TAG : tag
+  const unmeasuredLimit = !listedContext || !listedOutput
+  const billingTag = freeMark.free ? "" : BILLING_TAG
+  const effectiveTag = tag ?? (unmeasuredLimit ? UNMEASURED_LIMIT_TAG : billingTag)
   if (effectiveTag) entry.tag = effectiveTag
   return entry
 }
@@ -139,15 +137,37 @@ function capabilityNumbersOf(row) {
   return row.capabilities.map(Number).filter((value) => Number.isFinite(value))
 }
 
+function hasCapability(capabilities, group) {
+  return capabilities.some((value) => group.includes(value))
+}
+
+function embeddingModelEntry(model) {
+  return {
+    id: model.id,
+    name: model.id,
+    api: { id: model.id, url: PATHS.embeddingsHost, npm: OPENAI_COMPATIBLE },
+    limit: { context: model.context, output: 1 },
+    capabilities: {
+      reasoning: false,
+      toolcall: false,
+      input: { text: true },
+      output: { embedding: true, text: false },
+    },
+  }
+}
+
+function embeddingModels() {
+  return EMBEDDING_MODELS.map(embeddingModelEntry)
+}
+
 function audioModelEntry(id, name) {
   return {
     id,
     name,
-    api: { id, url: AUDIO_SPEECH_URL, npm: OPENAI_COMPATIBLE },
+    api: { id, url: PATHS.audioSpeech, npm: OPENAI_COMPATIBLE },
     capabilities: {
       reasoning: false,
       toolcall: false,
-      attachment: false,
       input: { text: true },
       output: { audio: true, text: false },
     },
@@ -159,20 +179,19 @@ function taskModelEntry(row) {
   const id = String(row?.id ?? "").trim()
   if (!id) return null
   const capabilities = capabilityNumbersOf(row)
-  const isImage = capabilities.some((value) => IMAGE_CAPABILITIES.has(value))
-  const isVideo = capabilities.some((value) => VIDEO_CAPABILITIES.has(value))
-  const isSpeech = capabilities.some((value) => SPEECH_CAPABILITIES.has(value))
+  const isImage = hasCapability(capabilities, CAPABILITIES.image)
+  const isVideo = hasCapability(capabilities, CAPABILITIES.video)
+  const isSpeech = hasCapability(capabilities, CAPABILITIES.speech)
   if (!isImage && !isVideo && !isSpeech) return null
   const { name, tag } = modelNameOf(row, id)
   const entry = isImage
     ? {
         id,
         name,
-        api: { id, url: IMAGE_GENERATION_URL, npm: OPENAI_COMPATIBLE },
+        api: { id, url: PATHS.imageGenerations, npm: OPENAI_COMPATIBLE },
         capabilities: {
           reasoning: false,
           toolcall: false,
-          attachment: false,
           input: { text: true },
           output: { image: true, text: false },
         },
@@ -182,11 +201,10 @@ function taskModelEntry(row) {
       ? {
           id,
           name,
-          api: { id, url: VIDEO_GENERATION_URL, npm: OPENAI_COMPATIBLE },
+          api: { id, url: PATHS.videos, npm: OPENAI_COMPATIBLE },
           capabilities: {
             reasoning: false,
             toolcall: false,
-            attachment: false,
             input: { text: true },
             output: { video: true, text: false },
           },
@@ -206,7 +224,7 @@ function parseJson(text) {
 }
 
 async function fetchChatModels({ auth, signal }) {
-  const response = await request({ auth, path: CHAT_MODELS_PATH, method: "GET", baseURL: SERVER, signal })
+  const response = await request({ auth, path: PATHS.chatModels, method: "GET", baseURL: SERVER, signal })
   if (!response.ok) throw failureFromResponse(response, parseJson(await response.text().catch(() => "")))
   const payload = await response.json().catch(() => null)
   const code = Number(payload?.code ?? 0)
@@ -227,7 +245,7 @@ async function fetchTaskModels({ auth, signal }) {
     auth,
     service: TASK_MODEL_SERVICE,
     method: TASK_MODEL_METHOD,
-    body: { model_capabilities: TASK_MODEL_CAPABILITIES },
+    body: { model_capabilities: CAPABILITIES.taskCatalog },
     signal,
   })
   const entries = taskModelRows(payload).map(taskModelEntry).filter(Boolean)
@@ -241,14 +259,15 @@ function modelsById(models) {
 
 export async function listModels({ auth, signal }) {
   const chatModels = await fetchChatModels({ auth, signal })
+  const embeddings = embeddingModels()
   try {
     const taskModels = await fetchTaskModels({ auth, signal })
-    return modelsById([...chatModels, ...taskModels])
+    return modelsById([...chatModels, ...taskModels, ...embeddings])
   } catch (error) {
     if (signal?.aborted) throw error
-    const models = modelsById(chatModels)
+    const models = modelsById([...chatModels, ...embeddings])
     models[Symbol.for("magpie.fellBack")] = true
-    models[Symbol.for("magpie.fellBackWhy")] = "任务模型目录获取失败，仅显示聊天模型"
+    models[Symbol.for("magpie.fellBackWhy")] = "任务模型目录获取失败，仅显示聊天与嵌入模型"
     return models
   }
 }
@@ -257,17 +276,20 @@ export const _internal = {
   chatModelEntry,
   taskModelEntry,
   audioModelEntry,
+  embeddingModelEntry,
+  embeddingModels,
   isOpaqueId,
   modelNameOf,
   modelsById,
   reasoningEffortsOf,
-  chatModelsPath: CHAT_MODELS_PATH,
-  taskModelCapabilities: TASK_MODEL_CAPABILITIES,
-  speechCapabilities: [...SPEECH_CAPABILITIES],
+  chatModelsPath: PATHS.chatModels,
+  taskModelCapabilities: CAPABILITIES.taskCatalog,
+  speechCapabilities: CAPABILITIES.speech,
   reasoningEfforts: [...REASONING_EFFORTS],
   conservativeLimit: CONSERVATIVE_LIMIT,
   unnamedTag: UNNAMED_TAG,
   unmeasuredLimitTag: UNMEASURED_LIMIT_TAG,
+  billingTag: BILLING_TAG,
   measuredOutputTokens: MEASURED_OUTPUT_TOKENS,
   measuredVision: MEASURED_VISION,
 }

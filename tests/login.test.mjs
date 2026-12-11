@@ -275,24 +275,29 @@ test("所有直读方式都 EBUSY 时用内存复制副本读到数据，并删�
   assert.equal(existsSync(temporaryDirectory), false)
 })
 
-test("四种读取方式全失败时报错含客户端关闭后重试并列出已尝试方式", async () => {
+test("四种读取方式全失败时报错含路径被占用与已尝试方式，并重试 2 次", async () => {
+  let attempts = 0
+  const waits = []
   await assert.rejects(
     () =>
       _internal.readCookieValues({
         cookieDatabase: LOCKED_COOKIE_DATABASE,
         decryptValue: () => "unused",
         readers: [
-          { id: "bun:sqlite", label: "bun:sqlite 只读打开", query: async () => { throw busyError() } },
+          { id: "bun:sqlite", label: "bun:sqlite 只读打开", query: async () => { attempts += 1; throw busyError() } },
           { id: "node:sqlite", label: "node:sqlite 只读打开", query: async () => { throw busyError() } },
           { id: "sqlite3", label: "sqlite3 命令行只读查询", query: async () => { throw busyError() } },
         ],
         copyDatabase: () => {
           throw busyError()
         },
+        wait: async (milliseconds) => {
+          waits.push(milliseconds)
+        },
       }),
     (error) => {
       assert.equal(error.code, "sqlite_locked")
-      assert.equal(error.message.includes(`${provider.name} 客户端关闭后重试`), true, error.message)
+      assert.equal(error.message.includes(`${LOCKED_COOKIE_DATABASE} 被客户端占用，请关闭后重试`), true, error.message)
       for (const label of ["bun:sqlite 只读打开", "node:sqlite 只读打开", "sqlite3 命令行只读查询", "内存复制副本"]) {
         assert.equal(error.message.includes(label), true, `缺少 ${label}：${error.message}`)
       }
@@ -300,4 +305,56 @@ test("四种读取方式全失败时报错含客户端关闭后重试并列出�
       return true
     },
   )
+  assert.equal(attempts, 3, "首次 + 重试 2 次")
+  assert.deepEqual(waits, [300, 300], "重试间隔 300ms")
+})
+
+test("客户端占用文件时重试 2 次后读到数据", async () => {
+  let attempts = 0
+  const values = await _internal.readCookieValues({
+    cookieDatabase: LOCKED_COOKIE_DATABASE,
+    decryptValue: () => "session-value",
+    readers: [
+      {
+        id: "bun:sqlite",
+        label: "bun:sqlite 只读打开",
+        query: async () => {
+          attempts += 1
+          if (attempts < 3) throw busyError()
+          return cookieRowsOf("koa:sess")
+        },
+      },
+    ],
+    copyDatabase: () => {
+      throw busyError()
+    },
+    wait: async () => {},
+  })
+  assert.equal(attempts, 3)
+  assert.equal(values.get("koa:sess"), "session-value")
+})
+
+test("多账号导入并发上限 8", async () => {
+  const cookies = Array.from({ length: 24 }, (_, index) => `koa:sess=s${index}; zaccesstoken=t${index}`)
+  let inFlight = 0
+  let peak = 0
+  await withStubFetch(
+    async () => {
+      inFlight += 1
+      peak = Math.max(peak, inFlight)
+      await new Promise((resolve) => setTimeout(resolve, 5))
+      inFlight -= 1
+      return new Response(
+        JSON.stringify({ code: 0, userInfo: { self: { id: "u", name: "甲" }, corp: { id: "c", name: "企业" } } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      )
+    },
+    async () => {
+      const results = await importAccounts(cookies)
+      assert.equal(results.length, 24)
+      assert.equal(results.every((result) => result.type === "success"), true)
+    },
+  )
+  assert.ok(peak <= 8, `并发峰值 ${peak} 超过 8`)
+  assert.ok(peak > 1, `并发峰值 ${peak}，仍是串行`)
 })

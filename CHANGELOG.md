@@ -1,5 +1,48 @@
 # 更新记录
 
+## 0.1.6 — 2026-12-11
+
+补齐嵌入与重排序通道，额度按 skill 8.2 七行重写，名称不截断，能力码与端点路径去重，登录导入重试与并发，200 业务错误转码。
+
+改了什么：
+
+- 新增 `src/config.mjs`：`CAPABILITIES`（图像 1/2、视频 4/5/6/16/19/101、语音 12/106、转写空集、音频目录 12/14/15/106、任务目录并集）与 `PATHS`（聊天、嵌入、重排序、生图、视频、语音、trpc、用户、放行前缀）。`models.mjs`、`tasks.mjs`、`tests`、`scripts/check.mjs` 全部从它读取。
+- 新增 `src/retrieval.mjs`：`embeddings` 把宿主 `{model,input}` 转上游 `POST /api/embeddingproxy/embeddings`，返回 `{object:"list",data:[{object:"embedding",index,embedding}],model,usage}`；`rerank` 转上游 `POST /api/embeddingproxy/rerank`（body 只有 `{query,documents}`），返回 `{results:[{index,relevance_score}]}`。
+- `src/models.mjs`：新增 3 条嵌入模型（`text-embedding-ada-002`、`bge-large-zh`、`text-embedding-3-small`），`capabilities.output={embedding:true,text:false}`、`api.url="/v1/embeddings"`；目录总数 67。删除 `firstSentence`，描述整段作名称，不按句号截断。
+- `index.mjs`：分派 `/v1/embeddings` 与 `/v1/rerank`；转发路径改用 `businessFailureOf`，200 + 业务错误码按语义转码（额度 402、登录 401、限流 429、对象 403/404，未命中 502 附原文）。
+- `src/quota.mjs`：按 skill 8.0–8.4 重写。`normalizeAmount` 剥货币符号/千分位/空白并换算 K/M（默认 1024）；七行判定（余额窗口、`limit>0` 画条且必须有 `amount`、`limit=0` 已用尽/无可用额度、`limit<0` 未设上限、全缺失未提供额度数据、只有 used/amount 不出窗口）；`quota_enabled=false` 时 `limit` 按缺失；删除 `toLocaleString`，`balanceText` 只取渠道原文。
+- `src/login.mjs`：Cookie 库被客户端占用时重试 2 次、间隔 300ms，仍失败文案为「<路径> 被客户端占用，请关闭后重试」并附各读取器原因；多账号导入并发上限 8。
+- `src/http.mjs`：登录失效文案固定「所有账号已退出登录，请重新登录」；新增 `businessFailureOf` 供转发、聊天、嵌入、重排序共用。
+- `src/chat.mjs`、`src/tasks.mjs`：端点路径与能力码改从 `src/config.mjs` 读，删除本地重复常量。
+- 测试：新增 `tests/retrieval.test.mjs`；额度七行与归一逐条用例；名称不截断；能力集合唯一来源；导入重试与并发；200 业务错误转码；`tests/properties.test.mjs` 改为七行不变量与归一永不 NaN（各 600 例）。
+- 文档：`docs/reverse/workrally/reconcile.md` 补主源、七行、嵌入与重排序实测原文；`docs/parity.md` 把嵌入改为已对齐、重排序改为宿主限制；`README.md` 同步 67 条与已知限制。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 122 项通过
+node scripts/check.mjs .          # 通过 206 · 失败 0
+```
+
+真实调用（本机已登录 Cookie）：3 个嵌入模型均 200（ada-002/3-small 1536 维，bge-large-zh 1024 维、上游 `model:"default"`）；rerank 返回 200 业务错误 `Connection refused .../v1/rerank`，插件转 502 并附原文。
+
+### 0.1.6 收尾修正（同日）
+
+- `src/export-accounts.mjs`：`signIn` 为 `expired` 的账号跳过导出，消息写「跳过 N 个已失效账号」；账号全部失效时不写文件并给原因。
+- `src/models.mjs`：非免费聊天模型加 `tag: "积分计费"`（`free: true` 不带 tag；未命名与限额未实测优先）；删除所有模型条目里没有逆向依据的 `capabilities.attachment`。
+- `scripts/bench.mjs`：新增本机开销测量（`listModels` 50 次、`chat` 到发出请求 100 次、`usage` 100 次，输出 p50/p95），替代临时脚本。
+- 文档：`structure.md` 三处旧结论改为余额接口、`Network\Cookies` 与实测结论，补安装包 SHA256；`acceptance.md` 按当前测试/自检/提交数改写；`docs/parity.md` 补「差距」列、嵌入与重排序实测证据、无效请求审计、可复现性能命令；`README.md` 增加「未验证 / 已知问题 / 绕过 / 风险」；`reconcile.md` 所有代码落点补行号；新增 `docs/reverse/workrally/captures/`（8 个脱敏样本）。
+- 无效请求审计：`Billing/Pricing`（生图报价）不调用；聊天、模型目录、额度三条链路的上游调用均有消费点，明细见 `docs/parity.md`「无效请求审计」。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 124 项通过
+node scripts/check.mjs .          # 通过 208 · 失败 0
+node scripts/bench.mjs            # p50 listModels 0.78 / chat 0.05 / usage 0.09 ms
+```
+
+
 ## 0.1.5 — 2026-12-11
 
 修正额度显示：`total_quota=-1` 不再判成「不限额」，余额优先。

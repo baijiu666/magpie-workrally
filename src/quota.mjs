@@ -1,23 +1,48 @@
 import { trpc } from "./http.mjs"
 
-const CREDIT_WINDOW_NAME = "积分"
-const CREDIT_UNIT = "积分"
-const MISSING_DISPLAY = "未提供额度数据"
+const WINDOW_NAME = "积分"
+const WINDOW_UNIT = "积分"
+const KILO = 1024
+const MEGA = 1024 * 1024
+const SEPARATOR_PATTERN = /[\s,\u00a0\u2009，]/g
+const NUMBER_PATTERN = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/
 
-function toNumber(value) {
-  if (value === null || value === undefined || value === "") return null
-  const number = Number(value)
+export const DISPLAY = Object.freeze({
+  exhausted: "已用尽",
+  unavailable: "无可用额度",
+  noLimit: "未设上限",
+  missing: "未提供额度数据",
+})
+
+export function normalizeAmount(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null
+  if (value === null || value === undefined) return null
+  let text = String(value).trim().replace(SEPARATOR_PATTERN, "")
+  if (!text) return null
+  const multiplier = /k$/i.test(text) ? KILO : /m$/i.test(text) ? MEGA : 1
+  text = text.replace(/[km]$/i, "").replace(/^[^\d+-.]+/, "").replace(/[^\d.eE+-]+$/, "")
+  if (!NUMBER_PATTERN.test(text)) return null
+  const number = Number(text) * multiplier
   return Number.isFinite(number) ? number : null
 }
 
-function creditBalanceOf(response) {
+export function creditBalanceOf(response) {
   const balances = Array.isArray(response?.credit_balances) ? response.credit_balances : []
-  const credit = balances.find((item) => String(item?.name ?? "").includes(CREDIT_UNIT))
+  const credit = balances.find((item) => String(item?.name ?? "").includes(WINDOW_UNIT))
   for (const candidate of [credit?.balance, response?.balance, response?.present_balance]) {
-    const number = toNumber(candidate)
+    const number = normalizeAmount(candidate)
     if (number !== null) return number
   }
   return null
+}
+
+export function balanceTextOf(response) {
+  const balances = Array.isArray(response?.credit_balances) ? response.credit_balances : []
+  const credit = balances.find((item) => String(item?.name ?? "").includes(WINDOW_UNIT))
+  for (const candidate of [credit?.display, response?.display, response?.balance_text]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
+  }
+  return ""
 }
 
 function percentOf(used, limit) {
@@ -25,31 +50,46 @@ function percentOf(used, limit) {
   return Math.round((used / limit) * 10000) / 100
 }
 
-function balanceWindowOf(balance) {
-  return {
-    name: CREDIT_WINDOW_NAME,
-    balance,
-    unit: CREDIT_UNIT,
-    balanceText: balance.toLocaleString("en-US"),
-  }
-}
-
-function countedWindowOf(quotaInfo) {
-  const totalQuota = toNumber(quotaInfo?.total_quota)
-  const usedAmount = toNumber(quotaInfo?.used_amount)
-  const remainingQuota = toNumber(quotaInfo?.remaining_quota)
-  const window = { name: CREDIT_WINDOW_NAME, limit: totalQuota, unit: CREDIT_UNIT }
-  const amount = usedAmount ?? (remainingQuota !== null && remainingQuota >= 0 ? totalQuota - remainingQuota : null)
-  if (amount !== null) window.amount = amount
-  if (usedAmount !== null) window.used = percentOf(usedAmount, totalQuota)
+function balanceWindowOf(balance, balanceText) {
+  const window = { name: WINDOW_NAME, balance, unit: WINDOW_UNIT }
+  if (balanceText) window.balanceText = balanceText
   return window
 }
 
-function quotaWindowOf(quotaInfo, modeInfo, balance) {
-  if (balance !== null) return balanceWindowOf(balance)
-  const totalQuota = toNumber(quotaInfo?.total_quota)
-  if (totalQuota > 0 && modeInfo?.quota_enabled !== false) return countedWindowOf(quotaInfo)
-  return { name: CREDIT_WINDOW_NAME, unit: CREDIT_UNIT, display: MISSING_DISPLAY }
+function textWindowOf(display) {
+  return { name: WINDOW_NAME, unit: WINDOW_UNIT, display }
+}
+
+function barWindowOf(limit, amount) {
+  return {
+    name: WINDOW_NAME,
+    amount,
+    limit,
+    used: Math.max(0, percentOf(amount, limit)),
+    unit: WINDOW_UNIT,
+  }
+}
+
+export function quotaWindowsOf({ balance, balanceText = "", quotaInfo, quotaEnabled }) {
+  if (balance !== null) return [balanceWindowOf(balance, balanceText)]
+  const limit = normalizeAmount(quotaInfo?.total_quota)
+  const usedAmount = normalizeAmount(quotaInfo?.used_amount)
+  const remainingQuota = normalizeAmount(quotaInfo?.remaining_quota)
+  const amount =
+    usedAmount ?? (remainingQuota !== null && limit !== null && remainingQuota >= 0 ? limit - remainingQuota : null)
+  const activeLimit = quotaEnabled === false ? null : limit
+  if (activeLimit === null) {
+    if (amount === null) return [textWindowOf(DISPLAY.missing)]
+    return []
+  }
+  if (activeLimit > 0) {
+    if (amount === null) return []
+    return [barWindowOf(activeLimit, amount)]
+  }
+  if (activeLimit === 0) {
+    return [textWindowOf(amount !== null && amount > 0 ? DISPLAY.exhausted : DISPLAY.unavailable)]
+  }
+  return [textWindowOf(DISPLAY.noLimit)]
 }
 
 export async function usage({ auth, signal } = {}) {
@@ -64,17 +104,26 @@ export async function usage({ auth, signal } = {}) {
 
   const quotaInfo = totalResult.status === "fulfilled" ? totalResult.value?.info ?? {} : {}
   const modeInfo = modeResult.status === "fulfilled" ? modeResult.value?.info ?? {} : {}
-  const balance = balanceResult.status === "fulfilled" ? creditBalanceOf(balanceResult.value) : null
-
-  return { windows: [quotaWindowOf(quotaInfo, modeInfo, balance)] }
+  const balancePayload = balanceResult.status === "fulfilled" ? balanceResult.value : null
+  return {
+    windows: quotaWindowsOf({
+      balance: creditBalanceOf(balancePayload),
+      balanceText: balanceTextOf(balancePayload),
+      quotaInfo,
+      quotaEnabled: modeInfo?.quota_enabled,
+    }),
+  }
 }
 
 export const _internal = {
   creditBalanceOf,
+  balanceTextOf,
   balanceWindowOf,
-  countedWindowOf,
-  quotaWindowOf,
-  missingDisplay: MISSING_DISPLAY,
-  windowName: CREDIT_WINDOW_NAME,
-  windowUnit: CREDIT_UNIT,
+  barWindowOf,
+  textWindowOf,
+  quotaWindowsOf,
+  normalizeAmount,
+  missingDisplay: DISPLAY.missing,
+  windowName: WINDOW_NAME,
+  windowUnit: WINDOW_UNIT,
 }

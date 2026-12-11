@@ -2,6 +2,7 @@ import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
+import { CAPABILITIES, PATHS } from "../src/config.mjs"
 import { listModels, _internal as modelsInternal } from "../src/models.mjs"
 
 const DESKTOP_CATALOG = readFileSync(new URL("./fixtures/desktop-models.raw.json", import.meta.url), "utf8")
@@ -45,7 +46,7 @@ test("模型目录是以真实 id 为键的对象，键不含下标", async () =
   const models = await listModels({ auth: AUTH })
   assert.equal(Array.isArray(models), false)
   const keys = Object.keys(models)
-  assert.equal(keys.length, 64)
+  assert.equal(keys.length, 67)
   for (const key of keys) {
     assert.equal(models[key].id, key, `键 ${key} 与条目 id ${models[key].id} 不一致`)
     assert.equal(/^\d+$/.test(key), false, `键不应是纯数字下标：${key}`)
@@ -54,31 +55,41 @@ test("模型目录是以真实 id 为键的对象，键不含下标", async () =
   assert.equal(models["ttrqp3crkr"].api.id, "ttrqp3crkr")
 })
 
-test("目录总数 64，图像 24，视频 30，TTS 2，不含音色克隆与音乐条目", async () => {
+test("目录总数 67，图像 24，视频 30，TTS 2，嵌入 3，不含音色克隆与音乐条目", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = Object.values(await listModels({ auth: AUTH }))
-  assert.equal(models.length, 64)
+  assert.equal(models.length, 67)
   assert.equal(models.filter((model) => model.capabilities.output.image === true).length, 24)
   assert.equal(models.filter((model) => model.capabilities.output.video === true).length, 30)
   const audio = models.filter((model) => model.capabilities.output.audio === true)
   assert.deepEqual(audio.map((model) => model.id).sort(), ["p9n5s51633", "zquqqkc036"])
   assert.equal(models.filter((model) => "disabled" in model).length, 0)
+  assert.equal(models.filter((model) => "attachment" in model.capabilities).length, 0, "capabilities 不得带无依据的 attachment 字段")
   for (const id of ["nt9j5tt6jl", "2wty8lhla4", "qzqubc4q6c", "vr03vp8kpk", "gz53r6xcxu", "jtj5xffx6s"]) {
     assert.equal(models.some((model) => model.id === id), false, `能力 14/15 的 ${id} 不应列出`)
   }
 })
 
-test("可读 id 直接当名称且不带 tag；不可读 id 无名称时才带未命名 tag", async () => {
+test("可读 id 直接当名称，非免费聊天模型带积分计费 tag；不可读 id 无名称时才带未命名 tag", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = Object.values(await listModels({ auth: AUTH }))
-  for (const model of models) {
-    assert.ok(model.name.trim().length > 0, `${model.id} 名称为空`)
-    const mustTag = modelsInternal.isOpaqueId(model.id) && model.name === model.id
-    assert.equal("tag" in model, mustTag, `${model.id} 的 tag 与判据不一致（名称 ${model.name}）`)
+  for (const model of models) assert.ok(model.name.trim().length > 0, `${model.id} 名称为空`)
+  const chatModels = models.filter((model) => model.api.url === PATHS.chatCompletions)
+  assert.equal(chatModels.length, 8)
+  for (const model of chatModels) {
+    if (model.free === true) {
+      assert.equal("tag" in model, false, `${model.id} 是免费模型，不应带 tag`)
+      continue
+    }
+    if (modelsInternal.isOpaqueId(model.id) && model.name === model.id) {
+      assert.equal(model.tag, modelsInternal.unnamedTag, `${model.id} 不可读 id 无名称时应带未命名 tag`)
+      continue
+    }
+    assert.equal(model.tag, modelsInternal.billingTag, `${model.id} 是非免费聊天模型，应带积分计费 tag`)
   }
   const miniMax = models.find((model) => model.id === "MiniMax-M4")
   assert.equal(miniMax.name, "MiniMax-M4")
-  assert.equal("tag" in miniMax, false)
+  assert.equal(miniMax.tag, modelsInternal.billingTag)
   assert.deepEqual(models.filter((model) => model.tag === "未命名").map((model) => model.id), [])
 
   const opaque = modelsInternal.chatModelEntry({ id: "kqu2ixwuz3", contextLength: 1000, maxOutputTokens: 100 })
@@ -92,11 +103,11 @@ test("可读 id 直接当名称且不带 tag；不可读 id 无名称时才带�
     maxOutputTokens: 100,
   })
   assert.equal(readable.name, "Seedream-5.5")
-  assert.equal("tag" in readable, false)
+  assert.equal(readable.tag, modelsInternal.billingTag)
 
   const readableWithBonus = modelsInternal.chatModelEntry({ id: "贝宝-3", contextLength: 1000, maxOutputTokens: 100 })
   assert.equal(readableWithBonus.name, "贝宝-3")
-  assert.equal("tag" in readableWithBonus, false)
+  assert.equal(readableWithBonus.tag, modelsInternal.billingTag)
 })
 
 test("图像模型 output.image 为 true 且不带 limit", async () => {
@@ -138,7 +149,7 @@ test("TTS 条目走 /v1/audio/speech 且无 limit；能力 14/15 条目不出现
 test("聊天模型视觉按实测覆盖", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = await listModels({ auth: AUTH })
-  assert.equal(Object.keys(models).length, 64)
+  assert.equal(Object.keys(models).length, 67)
   assert.equal(models["hy4"].capabilities.input.image, true)
   assert.equal(models["minimax-m3-external"].capabilities.input.image, false)
   assert.ok(models["hy4"].limit.context > 0)
@@ -173,6 +184,7 @@ test("聊天模型不输出 cost 与 rate；非零输入价也不带价格字段
 
   const freeModel = modelsInternal.chatModelEntry({ id: "free-chat-model", contextLength: 8000, maxOutputTokens: 1000, inputPricePerM: 0 })
   assert.equal(freeModel.free, true)
+  assert.equal("tag" in freeModel, false, "免费模型不写 tag")
   assert.equal("cost" in freeModel, false)
   assert.equal("rate" in freeModel, false)
 })
@@ -240,13 +252,66 @@ test("聊天模型缺限额时给保守值并标限额未实测，不再产出 d
 
   const measured = modelsInternal.chatModelEntry({ id: "hy4", contextLength: 1000, maxOutputTokens: 100 })
   assert.deepEqual(measured.limit, { context: 1000, output: 64000 })
-  assert.equal("tag" in measured, false)
+  assert.equal(measured.tag, modelsInternal.billingTag)
 })
 
-test("任务目录失败时回退 8 条聊天模型并标注原因", async () => {
+test("任务目录失败时回退 11 条（8 聊天 + 3 嵌入）并标注原因", async () => {
   stubCatalog({ task: new Response("", { status: 500 }) })
   const models = await listModels({ auth: AUTH })
   assert.equal(Array.isArray(models), false)
-  assert.equal(Object.keys(models).length, 8)
-  assert.equal(models[FELL_BACK_WHY], "任务模型目录获取失败，仅显示聊天模型")
+  assert.equal(Object.keys(models).length, 11)
+  assert.equal(models[FELL_BACK_WHY], "任务模型目录获取失败，仅显示聊天与嵌入模型")
+})
+
+test("能力码与端点路径唯一来源是 src/config.mjs", () => {
+  const read = (relative) => readFileSync(new URL(relative, import.meta.url), "utf8")
+  const config = read("../src/config.mjs")
+  assert.match(config, /export const CAPABILITIES/)
+  assert.match(config, /export const PATHS/)
+  for (const relative of ["../src/models.mjs", "../src/tasks.mjs", "../tests/models.test.mjs", "../tests/properties.test.mjs", "../scripts/check.mjs"]) {
+    const text = read(relative)
+    assert.equal(text.includes('from "./config.mjs"') || text.includes('from "../src/config.mjs"'), true, `${relative} 未从 config 读取能力码`)
+    assert.equal(/const\s+\w*CAPABILITIES\s*=\s*\[/.test(text), false, `${relative} 自建能力码数组`)
+  }
+  assert.deepEqual(CAPABILITIES.taskCatalog, [1, 2, 4, 5, 6, 16, 19, 101, 12, 106])
+  assert.equal(PATHS.embeddingsUpstream, "/api/embeddingproxy/embeddings")
+  assert.equal(PATHS.rerankUpstream, "/api/embeddingproxy/rerank")
+})
+
+test("嵌入模型 3 条：output.embedding 为 true、output.text 为 false、走 /v1/embeddings", async () => {
+  stubCatalog({ task: jsonResponse(TASK_CATALOG) })
+  const models = await listModels({ auth: AUTH })
+  const embeddings = Object.values(models).filter((model) => model.capabilities.output.embedding === true)
+  assert.deepEqual(embeddings.map((model) => model.id).sort(), ["bge-large-zh", "text-embedding-3-small", "text-embedding-ada-002"])
+  for (const model of embeddings) {
+    assert.equal(model.capabilities.output.text, false, `${model.id} 不得声明文本输出`)
+    assert.equal(model.api.url, "/v1/embeddings", `${model.id} 必须走 /v1/embeddings`)
+    assert.equal(model.limit.context > 0, true, `${model.id} 缺 context`)
+    assert.equal(model.limit.output > 0, true, `${model.id} 缺 output`)
+  }
+})
+
+test("名称不截断：目录描述整段保留，不在句号处截断", () => {
+  const longName = "支持超长上下文的对话模型。第二句说明它也能处理图片，且名称不得截断。"
+  const entry = modelsInternal.chatModelEntry({
+    id: "long-name-model",
+    web_show_name: longName,
+    contextLength: 128000,
+    maxOutputTokens: 4096,
+  })
+  assert.equal(entry.name, longName)
+  const fromDescription = modelsInternal.chatModelEntry({
+    id: "described-model",
+    描述: "第一句名称。第二句补充说明，必须原样保留。",
+    contextLength: 128000,
+    maxOutputTokens: 4096,
+  })
+  assert.equal(fromDescription.name, "第一句名称。第二句补充说明，必须原样保留。")
+  const singleSentence = modelsInternal.chatModelEntry({
+    id: "single-sentence-model",
+    描述: "只有一句描述",
+    contextLength: 128000,
+    maxOutputTokens: 4096,
+  })
+  assert.equal(singleSentence.name, "只有一句描述")
 })

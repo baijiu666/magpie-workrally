@@ -2,6 +2,7 @@ import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
+import { CAPABILITIES } from "../src/config.mjs"
 import { _internal as modelsInternal } from "../src/models.mjs"
 import { _internal as quotaInternal } from "../src/quota.mjs"
 import { failureFromResponse, errorResponse } from "../src/http.mjs"
@@ -12,9 +13,9 @@ const TASKS_SOURCE_URL = new URL("../src/tasks.mjs", import.meta.url)
 const TASK_CATALOG = JSON.parse(readFileSync(new URL("./fixtures/task-models.response.json", import.meta.url), "utf8"))
 const DESKTOP_CATALOG = JSON.parse(readFileSync(new URL("./fixtures/desktop-models.raw.json", import.meta.url), "utf8"))
 
-const IMAGE_CAPABILITIES = new Set([1, 2])
-const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
-const SPEECH_CAPABILITIES = new Set([12, 106])
+const IMAGE_CAPABILITIES = CAPABILITIES.image
+const VIDEO_CAPABILITIES = CAPABILITIES.video
+const SPEECH_CAPABILITIES = CAPABILITIES.speech
 const ORIGINAL_FETCH = globalThis.fetch
 
 afterEach(() => {
@@ -189,9 +190,9 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
 
   const categoryOf = (row) => {
     const capabilities = (row.capabilities ?? []).map(Number)
-    if (capabilities.some((value) => IMAGE_CAPABILITIES.has(value))) return "image"
-    if (capabilities.some((value) => VIDEO_CAPABILITIES.has(value))) return "video"
-    if (capabilities.some((value) => SPEECH_CAPABILITIES.has(value))) return "speech"
+    if (capabilities.some((value) => IMAGE_CAPABILITIES.includes(value))) return "image"
+    if (capabilities.some((value) => VIDEO_CAPABILITIES.includes(value))) return "video"
+    if (capabilities.some((value) => SPEECH_CAPABILITIES.includes(value))) return "speech"
     return null
   }
 
@@ -236,7 +237,9 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
       assert.ok(entry.name.trim().length > 0, `case ${index}: ${entry.id} 名称为空`)
       if ("tag" in entry) {
         assert.ok(
-          entry.tag === modelsInternal.unnamedTag || entry.tag === modelsInternal.unmeasuredLimitTag,
+          entry.tag === modelsInternal.unnamedTag ||
+            entry.tag === modelsInternal.unmeasuredLimitTag ||
+            entry.tag === modelsInternal.billingTag,
           `case ${index}: ${entry.id} 出现未知 tag：${entry.tag}`,
         )
         if (entry.tag === modelsInternal.unnamedTag) {
@@ -248,7 +251,7 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
   }
 })
 
-test("名称永远非空：不可读 id 无候选时带未命名 tag，可读 id 不带 tag", () => {
+test("名称永远非空：不可读 id 无候选时带未命名 tag，其余非免费聊天模型带积分计费 tag", () => {
   const random = makeRandom(24680)
   const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789-_."
   const HEX_ALPHABET = "0123456789abcdefABCDEF"
@@ -285,10 +288,9 @@ test("名称永远非空：不可读 id 无候选时带未命名 tag，可读 id
       maxOutputTokens: 100,
     }
     const entry = modelsInternal.chatModelEntry(row)
-    const mustTag = modelsInternal.isOpaqueId(id) && entry.name === id
+    const unnamed = modelsInternal.isOpaqueId(id) && entry.name === id
     assert.ok(entry.name.trim().length > 0, `case ${index}: 名称为空`)
-    assert.equal("tag" in entry, mustTag, `case ${index}: ${id} 的 tag 与判据不一致（名称 ${entry.name}）`)
-    if (mustTag) assert.equal(entry.tag, modelsInternal.unnamedTag, `case ${index}: 未知 tag`)
+    assert.equal(entry.tag, unnamed ? modelsInternal.unnamedTag : modelsInternal.billingTag, `case ${index}: ${id} 的 tag 与判据不一致（名称 ${entry.name}）`)
   }
 })
 
@@ -370,42 +372,77 @@ test("每条聊天模型 limit 恒为正，variants 与目录档位一致，价�
     }
 
     const measuredLimit = positiveOf(row.contextLength) > 0 && (modelsInternal.measuredOutputTokens[entry.id] ?? positiveOf(row.maxOutputTokens)) > 0
-    if (!measuredLimit) assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag, `case ${index}: 缺限额未标 tag`)
+    if (!measuredLimit) {
+      assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag, `case ${index}: 缺限额未标 tag`)
+    } else if ("free" in entry) {
+      assert.equal("tag" in entry, false, `case ${index}: 免费模型不应带 tag`)
+    } else {
+      assert.equal(entry.tag, modelsInternal.billingTag, `case ${index}: 非免费模型未标积分计费`)
+    }
   }
 })
 
-test("额度窗口恒按余额优先：有余额必给数字，无余额才看总量，全缺给未提供额度数据", () => {
+test("额度窗口七行判定：至多一个窗口，余额与总量互斥，画条必须同时有 amount 与 limit", () => {
   const random = makeRandom(0x51a7b1)
-  const totals = [-1, 0, undefined, null, 1, 40, 100, 5000, 120000, "100", "-1", ""]
-  const balanceValues = [undefined, null, "", 0, 0.5, 1, 120, 12345.6, "88", "0", Number.NaN]
+  const totals = [-1, 0, undefined, null, 1, 40, 100, 5000, 120000, "100", "-1", "", "1.2k"]
+  const balanceValues = [undefined, null, "", 0, 0.5, 1, 120, 12345.6, "88", "0", "$12.40", Number.NaN]
   const quotaEnabledValues = [undefined, true, false, "false"]
   const usedValues = [undefined, 0, 10, 40]
+  const remainingValues = [undefined, 0, 70]
+  const displays = new Set([
+    quotaInternal.missingDisplay,
+    "已用尽",
+    "无可用额度",
+    "未设上限",
+  ])
   for (let index = 0; index < CASE_COUNT; index += 1) {
     const totalQuota = pick(random, totals)
     const balanceValue = pick(random, balanceValues)
     const quotaEnabled = pick(random, quotaEnabledValues)
-    const quotaInfo = totalQuota === undefined ? {} : { total_quota: totalQuota, used_amount: pick(random, usedValues) }
-    const modeInfo = quotaEnabled === undefined ? {} : { quota_enabled: quotaEnabled }
-    const expectedBalance = quotaInternal.creditBalanceOf({ credit_balances: [{ name: "积分", balance: balanceValue }] })
-    const window = quotaInternal.quotaWindowOf(quotaInfo, modeInfo, expectedBalance)
-
-    if (expectedBalance !== null) {
-      assert.equal(window.balance, expectedBalance, `case ${index}: 余额未优先`)
-      assert.equal(window.balanceText, expectedBalance.toLocaleString("en-US"), `case ${index}: balanceText 不一致`)
-      assert.equal("display" in window, false, `case ${index}: 有余额时仍给 display`)
-      assert.equal("limit" in window, false, `case ${index}: 有余额时仍给 limit`)
-      assert.equal("span" in window, false, `case ${index}: 不应输出 span`)
-    } else if (Number(totalQuota) > 0 && quotaEnabled !== false) {
-      assert.equal(window.limit, Number(totalQuota), `case ${index}: 总量窗口 limit 不一致`)
-      assert.equal("balance" in window, false, `case ${index}: 总量窗口不应给 balance`)
-      assert.equal("display" in window, false, `case ${index}: 总量窗口不应给 display`)
-      assert.equal("span" in window, false, `case ${index}: 不应输出 span`)
-      if (window.amount !== undefined) assert.ok(Number.isFinite(window.amount), `case ${index}: amount 非有限数`)
-      if (window.used !== undefined) assert.ok(window.used >= 0, `case ${index}: used 为负`)
-    } else {
-      assert.equal(window.display, quotaInternal.missingDisplay, `case ${index}: 缺数据未给文字窗口`)
-      assert.equal("balance" in window, false, `case ${index}: 文字窗口不应给 balance`)
-      assert.equal("limit" in window, false, `case ${index}: 文字窗口不应给 limit`)
+    const quotaInfo = {
+      ...(totalQuota === undefined ? {} : { total_quota: totalQuota }),
+      used_amount: pick(random, usedValues),
+      remaining_quota: pick(random, remainingValues),
     }
+    const balancePayload = { credit_balances: [{ name: "积分", balance: balanceValue }] }
+    const windows = quotaInternal.quotaWindowsOf({
+      balance: quotaInternal.creditBalanceOf(balancePayload),
+      balanceText: quotaInternal.balanceTextOf(balancePayload),
+      quotaInfo,
+      quotaEnabled,
+    })
+    assert.ok(windows.length <= 1, `case ${index}: 出现多个同单位窗口`)
+    for (const window of windows) {
+      assert.equal(window.name, "积分", `case ${index}: 窗口名不是渠道原文`)
+      assert.equal(window.unit, "积分", `case ${index}: 窗口单位不是渠道原文`)
+      assert.equal("span" in window, false, `case ${index}: 不应输出 span`)
+      const hasBalance = "balance" in window
+      const hasLimit = "limit" in window
+      const hasDisplay = "display" in window
+      assert.equal(hasBalance && hasLimit, false, `case ${index}: 余额与总量同时出现`)
+      assert.equal(hasDisplay && (hasBalance || hasLimit), false, `case ${index}: 文字窗口带数值`)
+      if (hasBalance) {
+        assert.ok(Number.isFinite(window.balance), `case ${index}: 余额非有限数`)
+        assert.equal("balanceText" in window, false, `case ${index}: 渠道没有显示文本却给了 balanceText`)
+      }
+      if (hasLimit) {
+        assert.ok(window.limit > 0, `case ${index}: 画条窗口 limit 非正`)
+        assert.ok(Number.isFinite(window.amount), `case ${index}: 画条窗口缺 amount`)
+        assert.ok(window.used >= 0, `case ${index}: used 为负`)
+      }
+      if (hasDisplay) assert.ok(displays.has(window.display), `case ${index}: 未知 display ${window.display}`)
+    }
+  }
+})
+
+test("额度归一永不返回 NaN：任意字符串要么有限数要么缺失", () => {
+  const random = makeRandom(778899)
+  const alphabet = "0123456789.,$¥  kmKMabc-+eE"
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const length = randomInteger(random, 0, 12)
+    let text = ""
+    for (let position = 0; position < length; position += 1) text += pick(random, alphabet.split(""))
+    const value = quotaInternal.normalizeAmount(text)
+    assert.ok(value === null || Number.isFinite(value), `case ${index}: 归一结果 ${value}`)
   }
 })

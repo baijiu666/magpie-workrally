@@ -1,8 +1,9 @@
+import { PATHS } from "./config.mjs"
 import { SERVER, clientVersion, provider } from "./manifest.mjs"
 
 export const ERROR_TEXT = Object.freeze({
-  signInMissing: `${provider.name} 未登录，请先登录`,
-  signInExpired: `${provider.name} 登录已失效，请重新登录`,
+  signInMissing: "所有账号已退出登录，请重新登录",
+  signInExpired: "所有账号已退出登录，请重新登录",
   creditsExhausted: `${provider.name} 积分不足`,
   invalidRequest: `${provider.name} 请求参数不正确`,
   upstreamFailed: `${provider.name} 上游返回错误`,
@@ -160,17 +161,47 @@ export function failureFromResponse(response, payload) {
   if (status === 403 || envelopeCode === 403) {
     return new RallyError(message || ERROR_TEXT.ipRestricted, { status: 403, code: code || "403", body: message })
   }
-  if (status === 429) return new RallyError(message || ERROR_TEXT.upstreamFailed, { status: 429, code, body: message })
+  if (status === 404 || envelopeCode === 404) {
+    return new RallyError(message || "对象不可用", { status: 404, code: code || "404", body: message })
+  }
+  if (status === 429 || envelopeCode === 429) {
+    return new RallyError(message || ERROR_TEXT.upstreamFailed, { status: 429, code: code || "429", body: message })
+  }
   if (status >= 500) return new RallyError(message || ERROR_TEXT.upstreamFailed, { status, code, body: message })
   if (status >= 400) return new RallyError(message || ERROR_TEXT.invalidRequest, { status, code, body: message })
   return new RallyError(message || ERROR_TEXT.upstreamFailed, { status: 502, code, body: message })
+}
+
+function declaredBusinessCode(payload) {
+  for (const value of [payload?.error?.code, payload?.code, payload?.retCode]) {
+    if (value === undefined || value === null || value === "") continue
+    if (typeof value === "number" && Number.isFinite(value)) return value
+    if (typeof value === "string" && value.trim()) return value.trim()
+  }
+  return undefined
+}
+
+function errorBodyText(payload) {
+  const value = payload?.error
+  if (!value || typeof value !== "object") return ""
+  for (const candidate of [value.message, value.msg, value.type]) {
+    if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
+  }
+  return ""
+}
+
+export function businessFailureOf(response, payload) {
+  if (!payload || typeof payload !== "object") return null
+  const code = declaredBusinessCode(payload)
+  if (code !== undefined) return Number(code) === 0 ? null : failureFromResponse(response, payload)
+  return errorBodyText(payload) ? failureFromResponse(response, payload) : null
 }
 
 export async function trpc({ auth, service, method, body, signal, baseURL } = {}) {
   const response = await request({
     auth,
     baseURL,
-    path: `/zenstudio/api/trpc/${service}/${method}`,
+    path: `${PATHS.trpcPrefix}/${service}/${method}`,
     body: body ?? {},
     signal,
   })

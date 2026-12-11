@@ -217,25 +217,41 @@ for (const file of sources) {
 
 const desktopFixture = join(ROOT, "tests", "fixtures", "desktop-models.raw.json")
 const taskFixture = join(ROOT, "tests", "fixtures", "task-models.response.json")
+const configModule = await import(pathToFileURL(join(ROOT, "src", "config.mjs")).href)
+const capabilityGroups = configModule.CAPABILITIES
+const capabilityPaths = configModule.PATHS
+expect(capabilityGroups.transcription.length === 0, "转写能力集为空", "任务目录没有 ASR 能力码；宿主无转写模型可列")
+for (const [file, label] of [
+  ["models.mjs", "模型目录"],
+  ["tasks.mjs", "任务通道"],
+]) {
+  const text = readFileSync(join(ROOT, "src", file), "utf8")
+  expect(text.includes('from "./config.mjs"'), `${file} 从 src/config.mjs 读能力与路径`, `${label}不得自建能力码或端点常量`)
+}
+expect(
+  !/const\s+\w*CAPABILITIES\s*=\s*\[/.test(readFileSync(join(ROOT, "src", "models.mjs"), "utf8")),
+  "models.mjs 没有本地能力码数组",
+  "能力码只能在 src/config.mjs",
+)
 if (existsSync(desktopFixture) && existsSync(taskFixture)) {
   const modelsModule = await import(pathToFileURL(join(ROOT, "src", "models.mjs")).href)
   const chatRows = readJson(desktopFixture).data
   const taskRows = readJson(taskFixture).response.models
   const chatEntries = chatRows.map(modelsModule._internal.chatModelEntry).filter(Boolean)
-  const imageRows = taskRows.filter((row) => (row.capabilities ?? []).map(Number).some((value) => value === 1 || value === 2))
+  const imageRows = taskRows.filter((row) => (row.capabilities ?? []).map(Number).some((value) => capabilityGroups.image.includes(value)))
   const videoRows = taskRows.filter((row) => {
     const capabilities = (row.capabilities ?? []).map(Number)
-    if (capabilities.some((value) => value === 1 || value === 2)) return false
-    return capabilities.some((value) => [4, 5, 6, 16, 19, 101].includes(value))
+    if (capabilities.some((value) => capabilityGroups.image.includes(value))) return false
+    return capabilities.some((value) => capabilityGroups.video.includes(value))
   })
   const speechRows = taskRows.filter((row) => {
     const capabilities = (row.capabilities ?? []).map(Number)
-    if (capabilities.some((value) => [1, 2, 4, 5, 6, 16, 19, 101].includes(value))) return false
-    return capabilities.some((value) => [12, 106].includes(value))
+    if (capabilities.some((value) => [...capabilityGroups.image, ...capabilityGroups.video].includes(value))) return false
+    return capabilities.some((value) => capabilityGroups.speech.includes(value))
   })
   const unlistedAudioRows = taskRows.filter((row) => {
     const capabilities = (row.capabilities ?? []).map(Number)
-    return !capabilities.some((value) => [1, 2, 4, 5, 6, 16, 19, 101, 12, 106].includes(value))
+    return !capabilities.some((value) => capabilityGroups.taskCatalog.includes(value))
   })
 
   expect(chatEntries.length === 8, "聊天模型 8 条", `实际 ${chatEntries.length}（docs/reverse/workrally/models.md §1.2）`)
@@ -257,10 +273,19 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
   const speechEntries = speechRows.map(modelsModule._internal.taskModelEntry).filter(Boolean)
   expect(speechEntries.length === 2, "TTS 产出 2 条条目", `实际 ${speechEntries.length}`)
   expect(speechEntries.every((entry) => entry.capabilities?.output?.audio === true), "TTS 条目 output.audio 为 true", "宿主按能力路由")
-  expect(speechEntries.every((entry) => entry.api?.url === "/v1/audio/speech"), "TTS 条目走 /v1/audio/speech", "能力 12/106")
+  expect(speechEntries.every((entry) => entry.api?.url === capabilityPaths.audioSpeech), "TTS 条目走 /v1/audio/speech", "能力 12/106")
 
-  const expectedTotal = chatEntries.length + imageRows.length + videoRows.length + speechRows.length
-  expect(expectedTotal === 64, "provider.models 总数 64", `实际 ${expectedTotal}（8 聊天 + 24 图像 + 30 视频 + 2 TTS）`)
+  const embeddingEntries = modelsModule._internal.embeddingModels()
+  expect(embeddingEntries.length === 3, "嵌入模型 3 条", `实际 ${embeddingEntries.length}（models.md §2.2、§4）`)
+  expect(
+    embeddingEntries.every((entry) => entry.capabilities.output.embedding === true && entry.capabilities.output.text === false),
+    "嵌入条目 output.embedding 为 true 且 text 为 false",
+    "宿主按输出类型路由",
+  )
+  expect(embeddingEntries.every((entry) => entry.api?.url === capabilityPaths.embeddingsHost), "嵌入条目走 /v1/embeddings", "宿主嵌入端点")
+
+  const expectedTotal = chatEntries.length + imageRows.length + videoRows.length + speechRows.length + embeddingEntries.length
+  expect(expectedTotal === 67, "provider.models 总数 67", `实际 ${expectedTotal}（8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入）`)
 
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (input, init = {}) => {
@@ -281,12 +306,16 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
     const misalignedKeys = builtKeys.filter((key) => built[key].id !== key)
     const indexKeys = builtKeys.filter((key) => /^\d+$/.test(key))
     expect(!Array.isArray(built), "运行时模型目录是以 id 为键的对象", "宿主按 Object.entries 取键，数组下标会顶掉真实 id")
-    expect(builtKeys.length === 64, "运行时模型目录 64 条", `实际 ${builtKeys.length}`)
+    expect(builtKeys.length === 67, "运行时模型目录 67 条", `实际 ${builtKeys.length}`)
     expect(misalignedKeys.length === 0, "运行时模型键等于条目 id", `不一致：${misalignedKeys.slice(0, 5).join("、")}`)
     expect(indexKeys.length === 0, "运行时模型键不含纯数字下标", `命中：${indexKeys.slice(0, 5).join("、")}`)
     expect(builtModels.filter((entry) => entry.capabilities.output.image === true).length === 24, "运行时图像模型 24 条", "见 task-models.md §3.1")
     expect(builtModels.filter((entry) => entry.capabilities.output.video === true).length === 30, "运行时视频模型 30 条", "见 task-models.md §3.2")
     expect(builtModels.filter((entry) => entry.capabilities.output.audio === true).length === 2, "运行时音频模型 2 条", "见 task-models.md §3.3")
+    const embeddingBuilt = builtModels.filter((entry) => entry.capabilities.output.embedding === true)
+    expect(embeddingBuilt.length === 3, "运行时嵌入模型 3 条", `实际 ${embeddingBuilt.length}`)
+    expect(embeddingBuilt.every((entry) => entry.capabilities.output.text === false), "嵌入模型不声明文本输出", "宿主按 output 路由")
+    expect(embeddingBuilt.every((entry) => entry.api?.url === "/v1/embeddings"), "嵌入模型走 /v1/embeddings", "端点路径唯一来源")
     expect(builtModels.every((entry) => !("disabled" in entry)), "运行时模型不带 disabled 字段", "宿主 Model 没有该字段，只过滤 status=deprecated")
     const chatBuilt = builtModels.filter((entry) => entry.capabilities.output.text === true && entry.capabilities.output.image !== true && entry.capabilities.output.video !== true)
     expect(chatBuilt.length === 8, "运行时聊天模型 8 条", `实际 ${chatBuilt.length}`)
@@ -349,14 +378,24 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
       `缺少 tag：${missingTagIds.map((entry) => entry.id).slice(0, 5).join("、")}`,
     )
     expect(builtModels.every((entry) => typeof entry.name === "string" && entry.name.trim().length > 0), "运行时每条名称非空", "宿主按 name 显示")
-    expect(built["MiniMax-M4"]?.name === "MiniMax-M4" && built["MiniMax-M4"]?.tag === undefined, "MiniMax-M4 正常显示名称且无 tag", `实际：${built["MiniMax-M4"]?.name} / ${built["MiniMax-M4"]?.tag}`)
+    expect(
+      chatBuilt.every((entry) => (entry.free === true ? entry.tag === undefined : entry.tag === modelsModule._internal.billingTag)),
+      "非免费聊天模型带积分计费 tag，免费模型不带 tag",
+      `实际 ${JSON.stringify(chatBuilt.map((entry) => [entry.id, entry.free === true, entry.tag]))}`,
+    )
+    expect(
+      builtModels.every((entry) => !("attachment" in entry.capabilities)),
+      "模型能力不带无依据的 attachment 字段",
+      "宿主未声明即不在能力里",
+    )
+    expect(built["MiniMax-M4"]?.name === "MiniMax-M4" && built["MiniMax-M4"]?.tag === modelsModule._internal.billingTag, "MiniMax-M4 正常显示名称且带积分计费 tag", `实际：${built["MiniMax-M4"]?.name} / ${built["MiniMax-M4"]?.tag}`)
   } catch (error) {
     expect(false, "运行时模型目录可构建", String(error?.message ?? error))
   } finally {
     globalThis.fetch = originalFetch
   }
 
-  const totalModels = chatEntries.length + imageRows.length + videoRows.length + speechRows.length
+  const totalModels = chatEntries.length + imageRows.length + videoRows.length + speechRows.length + embeddingEntries.length
   for (const docName of ["docs/parity.md", "README.md"]) {
     const docPath = join(ROOT, ...docName.split("/"))
     const docText = existsSync(docPath) ? readFileSync(docPath, "utf8") : ""
@@ -373,6 +412,8 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
 const quotaPath = join(ROOT, "src", "quota.mjs")
 if (existsSync(quotaPath)) {
   const quotaModule = await import(pathToFileURL(quotaPath).href)
+  const quotaText = readFileSync(quotaPath, "utf8")
+  expect(!quotaText.includes("toLocaleString"), "额度不使用 toLocaleString 伪造显示文本", "balanceText 只能用渠道原文")
   const originalFetch = globalThis.fetch
   const quotaEnvelope = (response) =>
     new Response(JSON.stringify({ retCode: 0, error: { code: 0, message: "" }, response }), {
@@ -385,52 +426,62 @@ if (existsSync(quotaPath)) {
       return routes[`${request.method} ${new URL(request.url).pathname}`]()
     }
   }
+  const windowsOf = async ({ total, balance }) => {
+    stubQuota({
+      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: total }),
+      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope(balance),
+      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+    })
+    return (await quotaModule.usage({ auth: { cookie: "a=b" } })).windows
+  }
   try {
-    stubQuota({
-      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: -1, used_amount: 0 } }),
-      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({ balance: 0 }),
-      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
-    })
-    const balanced = await quotaModule.usage({ auth: { cookie: "a=b" } })
-    const balancedWindow = balanced.windows[0] ?? {}
+    const balanced = await windowsOf({ total: { total_quota: -1, used_amount: 0 }, balance: { balance: 0 } })
     expect(
-      balancedWindow.balance === 0 &&
-        balancedWindow.balanceText === "0" &&
-        balancedWindow.display !== "不限额" &&
-        !("limit" in balancedWindow),
-      "余额优先于额度上限：total_quota=-1 且有余额 0 时给数字 0，不给「不限额」",
-      `实际 ${JSON.stringify(balanced.windows)}`,
+      balanced.length === 1 && balanced[0].balance === 0 && !("balanceText" in balanced[0]) && !("limit" in balanced[0]),
+      "8.2 第 1 行：余额窗口给数字 0，不伪造 balanceText",
+      `实际 ${JSON.stringify(balanced)}`,
     )
 
-    stubQuota({
-      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: 100, used_amount: 40 } }),
-      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({}),
-      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+    const original = await windowsOf({
+      total: { total_quota: -1 },
+      balance: { credit_balances: [{ name: "积分", balance: 11852, display: "11,852" }] },
     })
-    const counted = await quotaModule.usage({ auth: { cookie: "a=b" } })
-    const countedWindow = counted.windows[0] ?? {}
+    expect(original[0]?.balanceText === "11,852", "8.2 第 1 行：渠道给出显示文本时原样使用", `实际 ${JSON.stringify(original)}`)
+
+    const counted = await windowsOf({ total: { total_quota: 100, used_amount: 40 }, balance: {} })
     expect(
-      countedWindow.limit === 100 &&
-        countedWindow.amount === 40 &&
-        !("span" in countedWindow) &&
-        !("display" in countedWindow) &&
-        !("balance" in countedWindow),
-      "无余额、有总量时画条，不输出 span 与 display",
-      `实际 ${JSON.stringify(countedWindow)}`,
+      counted[0]?.limit === 100 &&
+        counted[0]?.amount === 40 &&
+        counted[0]?.used === 40 &&
+        !("span" in counted[0]) &&
+        !("display" in counted[0]) &&
+        !("balance" in counted[0]),
+      "8.2 第 2 行：画条给 amount/limit/used，不输出 span 与 display",
+      `实际 ${JSON.stringify(counted)}`,
     )
 
-    stubQuota({
-      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: -1 } }),
-      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({}),
-      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
-    })
-    const missing = await quotaModule.usage({ auth: { cookie: "a=b" } })
-    const missingWindow = missing.windows[0] ?? {}
-    expect(
-      missingWindow.display === "未提供额度数据" && !("balance" in missingWindow) && !("limit" in missingWindow),
-      "无余额且无总量时给「未提供额度数据」",
-      `实际 ${JSON.stringify(missing.windows)}`,
-    )
+    const exhausted = await windowsOf({ total: { total_quota: 0, used_amount: 40 }, balance: {} })
+    expect(exhausted[0]?.display === "已用尽", "8.2 第 3 行：limit=0 且 amount>0 给「已用尽」", `实际 ${JSON.stringify(exhausted)}`)
+
+    const unavailable = await windowsOf({ total: { total_quota: 0 }, balance: {} })
+    expect(unavailable[0]?.display === "无可用额度", "8.2 第 4 行：limit=0 无 amount 给「无可用额度」", `实际 ${JSON.stringify(unavailable)}`)
+
+    const unlimited = await windowsOf({ total: { total_quota: -1 }, balance: {} })
+    expect(unlimited[0]?.display === "未设上限", "8.2 第 5 行：limit<0 给「未设上限」", `实际 ${JSON.stringify(unlimited)}`)
+
+    const missing = await windowsOf({ total: {}, balance: {} })
+    expect(missing[0]?.display === "未提供额度数据", "8.2 第 6 行：全缺失给「未提供额度数据」", `实际 ${JSON.stringify(missing)}`)
+
+    const onlyUsed = await windowsOf({ total: { used_amount: 10 }, balance: {} })
+    expect(onlyUsed.length === 0, "8.2 第 7 行：只有 used/amount 时不出窗口", `实际 ${JSON.stringify(onlyUsed)}`)
+
+    const onlyLimit = await windowsOf({ total: { total_quota: 100 }, balance: {} })
+    expect(onlyLimit.length === 0, "只有 limit 时不出条", `实际 ${JSON.stringify(onlyLimit)}`)
+
+    const scaled = quotaModule._internal.normalizeAmount("1.2k")
+    expect(scaled === 1.2 * 1024, "8.0 K 后缀按 1024 换算", `实际 ${scaled}`)
+    const money = quotaModule._internal.normalizeAmount("$12.40")
+    expect(money === 12.4, "8.0 剥货币符号", `实际 ${money}`)
   } catch (error) {
     expect(false, "额度窗口可构建", String(error?.message ?? error))
   } finally {
@@ -439,6 +490,21 @@ if (existsSync(quotaPath)) {
 } else {
   expect(false, "src/quota.mjs 存在", "额度卡片依赖它")
 }
+
+const indexPath = join(ROOT, "index.mjs")
+const indexText = existsSync(indexPath) ? readFileSync(indexPath, "utf8") : ""
+for (const [label, needle] of [
+  ["嵌入端点分派", 'endsWith("/embeddings")'],
+  ["重排序端点分派", 'endsWith("/rerank")'],
+]) {
+  expect(indexText.includes(needle), `index.mjs 有${label}`, "宿主 /v1/embeddings 与 /v1/rerank 需要落到上游通道")
+}
+
+const loginSource = existsSync(loginPath) ? loginText : ""
+expect(/OCCUPIED_RETRY_TIMES\s*=\s*2/.test(loginSource), "本机导入占用重试 2 次", "客户端占用 Cookie 库后要重试")
+expect(/OCCUPIED_RETRY_DELAY_MS\s*=\s*300/.test(loginSource), "占用重试间隔 300ms", "与 skill 6.5 第 10 条一致")
+expect(/IMPORT_CONCURRENCY\s*=\s*8/.test(loginSource), "多账号导入并发 8", "串行导入慢且阻塞")
+expect(loginSource.includes("被客户端占用，请关闭后重试"), "占用失败文案含路径与关闭提示", "用户要知道关哪个客户端")
 
 const exportPath = join(ROOT, "src", "export-accounts.mjs")
 if (existsSync(exportPath)) {

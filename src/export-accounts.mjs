@@ -39,12 +39,18 @@ export async function exportAccounts({ pluginAuthPath, now = Date.now(), downloa
   if (!store || typeof store !== "object") return { message: `没有可导出的账号` }
 
   const accounts = {}
+  let skippedExpired = 0
   for (const [key, value] of Object.entries(store)) {
     if (!belongsTo(provider, key) || !value || typeof value !== "object") continue
+    if (value.signIn === "expired") {
+      skippedExpired += 1
+      continue
+    }
     accounts[String(value.uid || value.accountId || key)] = value
   }
+  const skipNote = skippedExpired > 0 ? `，跳过 ${skippedExpired} 个已失效账号` : ""
   const count = Object.keys(accounts).length
-  if (count === 0) return { message: `没有可导出的 ${provider} 账号` }
+  if (count === 0) return { message: `没有可导出的 ${provider} 账号${skipNote}` }
 
   const file = join(downloadDirectory, `magpie-${provider}-accounts-${timestamp(now)}.json`)
   try {
@@ -54,5 +60,5 @@ export async function exportAccounts({ pluginAuthPath, now = Date.now(), downloa
   } catch (error) {
     return { message: `导出失败：${String(error?.message ?? error).slice(0, 240)}` }
   }
-  return { message: `已导出 ${count} 个账号到 ${file}${CREDENTIAL_HINT}` }
+  return { message: `已导出 ${count} 个账号到 ${file}${CREDENTIAL_HINT}${skipNote}` }
 }

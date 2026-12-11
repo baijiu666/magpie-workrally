@@ -1,4 +1,4 @@
-# WorkRally 逆向结论与代码对账（0.1.5）
+# WorkRally 逆向结论与代码对账（0.1.6 + 收尾修正）
 
 逐条列逆向结论、代码落点、是否一致、处理。证据取自 `docs/reverse/workrally/` 与 `workrally-reverse/asar`。行号指本仓库当前文件。
 
@@ -6,78 +6,117 @@
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 聊天地址 `POST {server}/api/llmproxy/chat/completions`，鉴权靠 Cookie，`Authorization: Bearer rally-proxy` 是占位串（`chat-protocol.md` §1） | `src/chat.mjs:62`（`chat`）、`src/chat.mjs:32`（`chatHeaders`） | 一致 | 不动 |
-| 请求头含 `Channel: desktop`、`X-Client-Version: 0.9.27`、`Venus-Session-Id`、`traceparent`（`chat-protocol.md` §1） | `src/http.mjs:86`（`baseHeaders`）、`src/chat.mjs:32` | 一致 | 不动 |
-| `Venus-Session-Id` 取 threadId，重试时带 `-failover-<attempt>-<ts36>` 后缀（`chat-protocol.md` §1、§2） | `src/chat.mjs:13`（`threadIdOf`，剥 `-failover-`） | 一致 | 不动 |
-| 流式请求带 `stream_options.include_usage:true`（`chat-protocol.md` §1） | `src/chat.mjs`（`withUsageOption`） | 一致 | 不动 |
-| 响应是 SSE `data:` 行 + `[DONE]`，不派发 `event:` 名（`chat-protocol.md` §1） | `src/chat.mjs:62`（字节原样透传） | 一致 | 不动 |
-| 思考模型且档位非空时请求体带 `reasoning_effort`（`chat-protocol.md` §1、§4） | `src/chat.mjs:25`（`withReasoningEffort`）、`index.mjs:130` 起的 `loader` → `dispatchFetch` 读 `x-magpie-effort` | 不一致（0.1.3 之前没有读宿主档位，请求体永不带该字段） | 已改：宿主 `x-magpie-effort` 头写入 `reasoning_effort`；已有值不覆盖；非法值丢弃 |
-| `*-external` 模型客户端强制 `temperature=1`、并强制清空档位（`chat-protocol.md` §1、§4；`models.md` §1.4） | `src/chat.mjs` 不写 `temperature`，`src/models.mjs:103` 不按 `-external` 清空档位 | 不一致 | 保留差异：插件不注入 `temperature`，目录声明的档位照列（见 §2 第 4 行理由） |
-| 错误语义：`{code:"401"}`→登录失效；402/额度→`insufficient_quota`；429 限流（`chat-protocol.md` §1） | `src/http.mjs:149`（`failureFromResponse`）、`src/http.mjs:200`（`errorResponse`） | 一致 | 不动 |
-| 上游返回的 `model` 与请求不一致时不阻断（宿主规则） | `src/chat.mjs:62` 原样透传 | 一致 | 不动 |
+| 聊天地址 `POST {server}/api/llmproxy/chat/completions`，鉴权靠 Cookie，`Authorization: Bearer rally-proxy` 是占位串（`chat-protocol.md` §1） | `src/chat.mjs:55`（`chat`）、`src/chat.mjs:33`（`chatHeaders`） | 一致 | 不动 |
+| 请求头含 `Channel: desktop`、`X-Client-Version: 0.9.27`、`Venus-Session-Id`、`traceparent`（`chat-protocol.md` §1） | `src/http.mjs:87`（`baseHeaders`）、`src/chat.mjs:33`（`chatHeaders`） | 一致 | 不动 |
+| `Venus-Session-Id` 取 threadId，重试时带 `-failover-<attempt>-<ts36>` 后缀（`chat-protocol.md` §1、§2） | `src/chat.mjs:14`（`threadIdOf`，剥 `-failover-`） | 一致 | 不动 |
+| 流式请求带 `stream_options.include_usage:true`（`chat-protocol.md` §1） | `src/chat.mjs:20`（`withUsageOption`）、`src/chat.mjs:63`（调用点） | 一致 | 不动 |
+| 响应是 SSE `data:` 行 + `[DONE]`，不派发 `event:` 名（`chat-protocol.md` §1） | `src/chat.mjs:47`（`passthroughResponse`）、`src/chat.mjs:81`（返回） | 一致 | 不动 |
+| 思考模型且档位非空时请求体带 `reasoning_effort`（`chat-protocol.md` §1、§4） | `src/chat.mjs:26`（`withReasoningEffort`）、`index.mjs:67`（读 `x-magpie-effort`） | 不一致（0.1.3 之前没有读宿主档位） | 已改：宿主 `x-magpie-effort` 头写入 `reasoning_effort`；已有值不覆盖；非法值丢弃 |
+| `*-external` 模型客户端强制 `temperature=1`、并强制清空档位（`chat-protocol.md` §1、§4；`models.md` §1.4） | `src/chat.mjs:55`（不写 `temperature`）、`src/models.mjs:89`（`reasoningEffortsOf`，不按 `-external` 清空） | 不一致 | 保留差异：插件不注入 `temperature`，目录声明的档位照列（见 §2） |
+| 错误语义：`{code:"401"}`→登录失效；402/额度→`insufficient_quota`；429 限流（`chat-protocol.md` §1） | `src/http.mjs:150`（`failureFromResponse`）、`src/http.mjs:193`（`businessFailureOf`）、`src/http.mjs:231`（`errorResponse`） | 一致 | 不动 |
+| HTTP 200 且 body 含业务错误码时不算成功（skill 6.6 第 7 条） | `src/http.mjs:193`（`businessFailureOf`）、`index.mjs:36`（`mappedEnvelope`）、`src/chat.mjs:43`（`isBusinessFailure`） | 不一致（0.1.5 只认 401/402/403/429，其它错误码当成功透传） | 已改：`code`/`retCode` 非 0 或 `error.message` 非空按语义转码；未命中转 502 并附原文 |
+| 所有账号失效文案固定「所有账号已退出登录，请重新登录」（skill 6.6 第 4 条） | `src/http.mjs:4`（`ERROR_TEXT.signInMissing`/`signInExpired`）、`index.mjs:58`、`index.mjs:142-149` | 不一致（0.1.5 文案带渠道名） | 已改：缺少账号与上游 401 都返回固定文案 + `X-Magpie-Sign-In: expired` |
+| 上游返回的 `model` 与请求不一致时不阻断（宿主规则） | `src/chat.mjs:81`（原样透传） | 一致 | 不动 |
 
-## 2. 模型目录
+## 2. 模型目录与检索通道
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 聊天目录 `GET /api/wuji/desktopModels`，响应是数组或 `{data:[...]}`，无分页（`models.md` §1.1、§1.2、§1.6） | `src/models.mjs`（`fetchChatModels`） | 一致 | 不动 |
-| 目录字段含 `inputPricePerM`、`outputPricePerM`、`cacheReadPricePerM`、`cacheWritePricePerM`（原始响应实测 `tests/fixtures/desktop-models.raw.json`；客户端只读 `inputPricePerM`，`models.md` §1.3） | `src/models.mjs:87`（`freeMarkOf`） | 不一致（0.1.3 把 `inputPricePerM` 当信用倍数写进 `rate`；0.1.4 早段把积分单价写进 `cost`） | 已改：目录单价是渠道积分单价，宿主 `cost` 按美元/百万 token 渲染与统计（`internal/provider/models.go` 的 `Price`、Usage 页按美元汇总），单位不同，故不映射。只保留 `inputPricePerM === 0` 时给 `free: true`，其余不输出任何价格字段；价格只在 README 说明「按积分计费，单价见客户端」 |
-| `reasoning_effort` 为 `{options:[...], defaultValue}`，白名单 `minimal/low/medium/high/xhigh/max`，去重（`models.md` §1.4） | `src/models.mjs:93`（`reasoningEffortsOf`） | 不一致（0.1.3 完全没输出档位） | 已改：`variants` 按目录顺序输出；无合法档位或 `supportsReasoning` 为假时 `capabilities.reasoning: false` |
-| 客户端对 `-external` 强制 `reasoningEfforts=null`（`models.md` §1.4） | `src/models.mjs:93` 不区分 `-external` | 不一致 | 保留差异：目录对 `glm-5.3-flash-external`、`glm-5.3-external` 明确下发 `options`，插件按目录给档位。理由是插件请求直达上游，不经客户端规范化管线；若上游拒绝该字段，改为按客户端策略清空 |
-| 目录未下发 `reasoning_effort` 时客户端按 id 正则补档（`models.md` §1.4，`main.js:67` 的 `zCt`/`rM`） | `src/models.mjs:93` 只读目录 | 不一致 | 不做：本轮目录 8 条里 5 条字段是 `null`（服务端已答"无档位"），不是 `undefined`，原生客户端走 `DKe` 分支同样不补档，行为等价 |
-| 聊天模型缺 `contextLength`/`maxOutputTokens` 时不能依赖 `disabled`（宿主 `internal/plugin/providers.go` 的 `Model` 没有 `disabled` 字段） | `src/models.mjs:106`（`chatModelEntry`） | 不一致（0.1.3 设 `disabled: true`，宿主忽略，界面出现 0 上下文的模型） | 已改：`limit` 固定给保守值 `32000/4096` 并加 `tag: "限额未实测"`，全仓不再产出 `disabled` |
-| 输出上限按实测（`docs/reverse/workrally/acceptance.md`） | `src/models.mjs` 的 `MEASURED_OUTPUT_TOKENS` | 一致 | 不动 |
-| 视觉能力按实测（`acceptance.md` 第 8 行） | `src/models.mjs` 的 `MEASURED_VISION` | 一致 | 不动 |
-| 目录总数：8 聊天 + 24 图像 + 30 视频 + 2 TTS = 64（`task-models.md` §3.1–§3.3） | `src/models.mjs:158`（`taskModelEntry`）、`src/models.mjs:242`（`listModels`） | 一致 | 不动 |
-| 图像能力 1/2、视频 4/5/6/16/19/101、TTS 12/106；能力 14/15 不列出（宿主无对应输出类型，`task-models.md` §3.3） | `src/models.mjs` 的能力集合常量与 `taskModelEntry` | 一致 | 不动 |
+| 聊天目录 `GET /api/wuji/desktopModels`，响应是数组或 `{data:[...]}`，无分页（`models.md` §1.1、§1.2、§1.6） | `src/models.mjs:226`（`fetchChatModels`） | 一致 | 不动 |
+| 目录只读 `inputPricePerM`；`outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 客户端不读（`models.md` §1.3） | `src/models.mjs:83`（`freeMarkOf`） | 一致 | 不动：只保留 `inputPricePerM === 0` 时 `free: true`，不输出价格 |
+| `reasoning_effort` 白名单 `minimal/low/medium/high/xhigh/max`，去重（`models.md` §1.4） | `src/models.mjs:89`（`reasoningEffortsOf`） | 一致 | 无合法档位时给 `reasoning: false` |
+| 显示名取 `web_show_name`、`name`、`en_name`、描述；超长名称不截断（skill 4.4 第 5 条） | `src/models.mjs:65`（`modelNameOf`） | 不一致（0.1.5 用 `firstSentence` 在 `。！？!?` 与换行处截断） | 已改：描述整段保留；可读 id 直接当名称；不可读 id 无名称才加 `tag: "未命名"` |
+| 聊天模型缺 `contextLength`/`maxOutputTokens` 时宿主没有 `disabled` 字段 | `src/models.mjs:102`（`chatModelEntry`）、`src/models.mjs:128-131`（保守值与 tag） | 一致 | 保守值 `32000/4096` + `tag: "限额未实测"` |
+| 非免费聊天模型要用 `tag` 提醒计费（skill 4.4 第 12 条） | `src/models.mjs:127-131` | 新增（0.1.6 没有计费 tag） | 已改：`free: true` 不带 tag；未命名 / 限额未实测 优先；其余非免费聊天模型写 `tag: "积分计费"` |
+| `capabilities.attachment` 没有逆向依据（skill 4.4 第 17 条） | `src/models.mjs:119-124`（聊天）、`src/models.mjs:150-154`（嵌入）、`src/models.mjs:168-175`（音频）、`src/models.mjs:192-211`（图像/视频） | 不一致（0.1.6 全类型写 `attachment: false`） | 已改：删除该字段；宿主未声明即不在能力里 |
+| 输出上限与视觉能力按实测（`acceptance.md` 第 8 行） | `src/models.mjs:22`（`MEASURED_OUTPUT_TOKENS`）、`src/models.mjs:33`（`MEASURED_VISION`） | 一致 | 不动 |
+| 目录总数：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入 = 67（`task-models.md` §3.1–§3.3、`models.md` §2.2） | `src/models.mjs:260`（`listModels`） | 不一致（0.1.5 缺嵌入 3 条，总数 64） | 已改：`listModels` 恒并入 3 条嵌入；任务目录失败时回退 11 条 |
+| 嵌入通道 `POST ${server}/api/embeddingproxy/embeddings`，Cookie 鉴权，默认 `text-embedding-ada-002`；目录 3 个模型（`models.md` §2.2、§4） | `src/models.mjs:144`（`embeddingModelEntry`）、`src/models.mjs:159`（`embeddingModels`）、`src/retrieval.mjs:54`（`embeddings`）、`index.mjs:71` | 不一致（0.1.5 没有嵌入通道） | 已改：3 条模型写 `capabilities.output = {embedding:true, text:false}`、`api.url = "/v1/embeddings"`；`index.mjs` 分派 |
+| embeddings 响应形状 `{object, data:[{object:"embedding", index, embedding}], model, usage:{prompt_tokens,total_tokens}}`（本机实测 2026-12-11） | `src/retrieval.mjs:30`（`embeddingDataOf`）、`src/retrieval.mjs:40`（`embeddingUsageOf`） | 新增 | 已实现：`object` 归一为 `list`；`usage` 有则原样转，无则不给；空数据或非法向量转 502 |
+| `bge-large-zh` 上游返回 `object:"embedding"`、`model:"default"`、1024 维（实测） | `src/retrieval.mjs:49`（`embeddingModelOf`） | 新增 | 已实现：`object` 归一为 `list`，`model` 反映上游原文 |
+| rerank 通道 `POST ${server}/api/embeddingproxy/rerank`，body `{query, documents}`，无 `model` 参数（`models.md` §4） | `src/retrieval.mjs:100`（`rerank`）、`index.mjs:72` | 不一致（0.1.5 未实现） | 已改：宿主 `/v1/rerank` 转上游；不作为模型条目；`docs/parity.md` 写「宿主支持 /v1/rerank，上游按通道调用，无模型 id」 |
+| rerank 响应 `{results:[{index, relevance_score}]}`（skill 1.6） | `src/retrieval.mjs:84`（`rerankRowsOf`）、`src/retrieval.mjs:91`（`rerankResultOf`） | 新增 | 已实现；成功响应未实测（见 §6） |
+| 任务目录能力 1/2、4/5/6/16/19/101、12/106；能力 14/15 不列出（宿主无对应输出类型，`task-models.md` §3.3） | `src/config.mjs:1-14`（`CAPABILITIES`）、`src/models.mjs:178`（`taskModelEntry`） | 不一致（0.1.5 在 `models.mjs`、`tasks.mjs`、测试与 check 各写一份能力码） | 已改：能力码与端点路径只在 `src/config.mjs`；`models.mjs`、`tasks.mjs`、`tests`、`scripts/check.mjs` 全部从它读取 |
 
 ## 3. 额度
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 总额/已用/剩余来自 `Billing/GetCorpTotalQuota` 的 `total_quota`/`used_amount`/`remaining_quota`；`reset_cycle` 与 `quota_enabled` 来自 `GetCorpQuotaMode`（`quota-tasks.md` A5，第 80、109–112 行） | `src/quota.mjs`（`usage`、`countedWindowOf`） | 一致 | 不动 |
-| `total_quota = -1` 只表示企业未设总额度上限，不等于「不限额」，也不表示有积分。能否调用取决于 `Billing/GetBalance` 的积分余额；本机账号余额 0，真实调用返回 402 `insufficient_quota` | `src/quota.mjs`（`quotaWindowOf` 先判余额） | 不一致（0.1.4 把 `-1` 与 `quota_enabled=false` 判成「不限额」纯文字窗口，藏掉余额 0） | 已改：0.1.5 删除「不限额」，余额优先 |
-| 积分余额取 `Billing/GetBalance`：`credit_balances[]` 中 name 含「积分」项的 `balance`，否则 `balance` 或 `present_balance`，任一为有限数即用（skill 8.3；宿主 0.1.6037+） | `src/quota.mjs`（`creditBalanceOf`、`balanceWindowOf`） | 不一致（0.1.4 只在无总量时兜底） | 已改：余额优先于 `total_quota` 与 `quota_enabled`，输出 `{name:"积分", balance, unit:"积分", balanceText}` |
-| 无余额、`total_quota > 0` 且 `quota_enabled !== false` 时按总量画条；宿主只认真实总量画条；`display` 只在文字窗口生效；`span` 没有真实锚点会永远显示"30 天后重置"（宿主 `internal/provider/quotas.go`、`assets/app.js:14750`） | `src/quota.mjs`（`countedWindowOf`） | 一致 | 画条窗口只给 `name/limit/amount/used/unit`，不给 `span`/`display` |
-| 无余额且无有效总量（`total_quota <= 0`、缺失，或 `quota_enabled=false`）时给 `{name:"积分", unit:"积分", display:"未提供额度数据"}` | `src/quota.mjs`（`quotaWindowOf` 末分支） | 新增 | 已加 |
-| 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs`（`usage`） | 一致 | 不动 |
-| 单位词按渠道原文：`积分` | `src/quota.mjs` 的 `CREDIT_WINDOW_NAME`/`CREDIT_UNIT` | 一致 | 不动 |
+| 主源：`Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5，第 79–83、109–113 行） | `src/quota.mjs:95`（`usage`）、`src/quota.mjs:96-100`（三个接口） | 新增 | 已写：三者不并联成同单位窗口；余额优先，总量只在无余额时判定 |
+| 8.0 归一：剥货币符号、千分位与空白后 `Number()`；`K`/`M` 默认 1024；失败按缺失 | `src/quota.mjs:17`（`normalizeAmount`） | 不一致（0.1.5 直接 `Number()`，`"$12.40"`、`"1.2k"` 都判缺失） | 已改：字符串归一后再比较；非有限数按缺失 |
+| 8.2 第 1 行：有余额 → 余额窗口 `{name, balance, unit}`，渠道有显示文本时并给 `balanceText` | `src/quota.mjs:73`（`quotaWindowsOf`）、`src/quota.mjs:53`（`balanceWindowOf`）、`src/quota.mjs:39`（`balanceTextOf`） | 不一致（0.1.5 用 `toLocaleString` 伪造 `balanceText`） | 已改：`balanceText` 只取渠道原文（`credit_balances[].display` / `display` / `balance_text`），没有就不给 |
+| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:63`（`barWindowOf`）、`src/quota.mjs:85-88` | 不一致（0.1.5 只有 `limit` 时也出窗口） | 已改：只有 `limit` 时不出条；`used` 由 `amount/limit` 算，负值取 0 |
+| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:89-91` | 不一致（0.1.5 落到「未提供额度数据」） | 已改 |
+| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:89-91` | 新增 | 已加 |
+| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:92` | 不一致（0.1.5 落「未提供额度数据」） | 已改；本条即 reconcile 记录 |
+| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:81-83` | 一致 | 不动 |
+| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:80-88` | 不一致（0.1.5 给文字窗口） | 已改 |
+| `quota_enabled=false` 时把 `limit` 按缺失处理后再判定（skill 8.2 第 2 段） | `src/quota.mjs:80`（`activeLimit`） | 新增 | 已加 |
+| 画条窗口不写 `span`/`display`；宿主没有真实重置锚点 | `src/quota.mjs:63-71` | 一致 | 不动 |
+| 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs:101-103` | 一致 | 不动 |
+| 单位词按渠道原文：`积分` | `src/quota.mjs:3-4`（`WINDOW_NAME`/`WINDOW_UNIT`） | 一致 | 不动 |
 
-## 4. 登录
+`total_quota = -1` 只表示企业未设总额度上限，不等于「不限额」，也不表示有积分。本机账号余额 0，聊天与任务真实调用返回 402 `insufficient_quota`；嵌入调用在余额 0 时返回 200（实测，见 §6）。
+
+## 4. 登录与导出
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 浏览器登录入口 `https://workrally.qq.com/ps-login?source=client`（`login.md` §3、§8） | `src/login.mjs:27`（`BROWSER_LOGIN_METHOD`） | 一致 | 补 `labels: {en, zh}` |
+| 浏览器登录入口 `https://workrally.qq.com/ps-login?source=client`（`login.md` §3、§8） | `src/login.mjs:27`（`BROWSER_LOGIN_METHOD`）、`src/login.mjs:11`（`LOGIN_URL`） | 一致 | 补 `labels: {en, zh}` |
 | Cookie 名 `koa:sess`、`zaccesstoken`、`zuid`、`zdeviceid` 及 `.sig`（`login.md` §4） | `src/login.mjs:13`（`COOKIE_NAMES`） | 一致 | 不动 |
-| 本机导入读 Cookie 库，四级只读（`login.md` §12） | `src/login.mjs:470`（`importFromLocal`） | 一致 | 不动 |
-| 账号名取企业内 `self.name`，`uid` 为 `<账号 id>:<企业 id>`（`login.md` §11） | `src/login.mjs`（`accountOf`/`accountNameOf`） | 一致 | 不动 |
-| 导入接受 magpie 导出 JSON 与 Cookie 串，返回数组（skill 1.3） | `src/login.mjs:510`（`importAccounts`）、`index.mjs:109` 起的 `auth.import` | 一致 | 补 `importFroms: {en, zh}` |
-| 卡片动作 `导出账号` 需要 `labels`/`confirms` 多语言（skill 1.3 卡片动作规则） | `src/export-accounts.mjs:8`（`EXPORT_ACTION`） | 不一致（0.1.3 只有中文 `label`/`confirm`） | 已改：补 `labels` 与 `confirms` 的 en/zh |
+| 本机导入读 Cookie 库，四级只读（`login.md` §12） | `src/login.mjs:454`（`readCookieValues`）、`src/login.mjs:386`（`defaultSqliteReaders`） | 一致 | 不动 |
+| 客户端占用文件时重试 2 次，间隔 300ms；仍失败文案含「<路径> 被客户端占用，请关闭后重试」（skill 6.5 第 10 条） | `src/login.mjs:413`（`readCookieValuesOnce`）、`src/login.mjs:327-328`（重试常量） | 不一致（0.1.5 只试一轮，文案不含路径） | 已改：整轮读取重试 2 次；失败文案以 Cookie 库路径开头并保留各读取器原因 |
+| 多账号导入并发上限 8（skill 6.5 第 8 条） | `src/login.mjs:545`（`importAccounts`）、`src/login.mjs:531`（`mapWithConcurrency`）、`src/login.mjs:329` | 不一致（0.1.5 串行 for） | 已改：24 个账号并发峰值 8（单测断言） |
+| 账号名取企业内 `self.name`，`uid` 为 `<账号 id>:<企业 id>`（`login.md` §11） | `src/login.mjs:151`（`accountOf`）、`src/login.mjs:140`（`accountNameOf`） | 一致 | 不动 |
+| 导入接受 magpie 导出 JSON 与 Cookie 串，返回数组（skill 1.3） | `src/login.mjs:545`（`importAccounts`）、`index.mjs:115` 的 `auth.import` | 一致 | 不动 |
+| 导出按 `uid` 去重；`signIn` 为 `expired` 的账号跳过，跳过数写进消息（skill 6.7 第 6 条） | `src/export-accounts.mjs:41-53` | 不一致（0.1.6 导出全部账号） | 已改：跳过 `value.signIn === "expired"`，消息附「跳过 N 个已失效账号」；全部失效时不写文件并给原因 |
 
 ## 5. 任务（图像 / 视频 / 语音）
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 目录 `TaskTrafficOrchestrator/GetTaskModelList`，请求 `{model_capabilities:[...]}`（`task-models.md` §1） | `src/models.mjs`（`fetchTaskModels`） | 一致 | 不动 |
-| 生图提交走 `TaskGateway/BatchSubmitTask`，轮询 `GetTask` 后取资产（`task-models.md` §6.1） | `src/tasks.mjs:469`（`generateImages`） | 一致 | 不动 |
-| 视频 `POST /v1/videos` 立即返回 `queued`；参考图 304、首尾帧 303、默认 302（`task-models.md` §6.2、`host-video.md` §3） | `src/tasks.mjs:556`（`createVideo`）、`src/tasks.mjs:795`（`getVideo`）、`src/tasks.mjs:833`（`videoContent`） | 一致 | 不动 |
-| 语音 `text_to_audio`，能力 12/106 共 2 个可用（`task-models.md` §3.3、§6.3） | `src/tasks.mjs:714`（`speech`） | 一致 | 不动 |
-| 参考图以 data URL 直传 `graph_input`，未经上游验证（README 已知限制） | `src/tasks.mjs`（`generateImages`/`createVideo`） | 一致（未实测） | 不动，保留"未实测"表述 |
-| 宿主不轮询视频，由插件在 POST 时返回 queued（`host-video.md` §6） | `src/tasks.mjs:556` | 一致 | 不动 |
+| 目录 `TaskTrafficOrchestrator/GetTaskModelList`，请求 `{model_capabilities:[...]}`（`task-models.md` §1） | `src/models.mjs:243`（`fetchTaskModels`） | 一致 | 能力码改从 `src/config.mjs` 读 |
+| 生图提交走 `TaskGateway/BatchSubmitTask`，轮询 `GetTask` 后取资产（`task-models.md` §6.1） | `src/tasks.mjs:470`（`generateImages`）、`src/tasks.mjs:316`（`submitBatch`）、`src/tasks.mjs:374`（`collectTaskOutcomes`） | 一致 | 不动 |
+| 视频 `POST /v1/videos` 立即返回 `queued`；参考图 304、首尾帧 303、默认 302（`task-models.md` §6.2、`host-video.md` §3） | `src/tasks.mjs:557`（`createVideo`）、`src/tasks.mjs:549`（`videoModeOf`）、`src/tasks.mjs:796`（`getVideo`）、`src/tasks.mjs:834`（`videoContent`） | 一致 | 不动 |
+| 语音 `text_to_audio`，能力 12/106 共 2 个可用（`task-models.md` §3.3、§6.3） | `src/tasks.mjs:715`（`speech`）、`src/tasks.mjs:620`（`loadAudioModel`） | 一致 | 能力码改从 `src/config.mjs` 读 |
+| 参考图以 data URL 直传 `graph_input`，未经上游验证（README 已知问题） | `src/tasks.mjs:424`（`referenceImagesOf`）、`src/tasks.mjs:557`（`createVideo`） | 一致（未实测） | 不动 |
 
-## 6. 未验证与风险
+## 6. 实测记录与未验证
 
-- `x-magpie-effort` → `reasoning_effort` 的正确性未实测：本机账号积分耗尽，所有真实调用返回 402 `insufficient_quota`。
-- `-external` 模型带档位是刻意保留的原生差异；若上游拒绝该字段，退回"按客户端策略清空"。
-- 聊天模型不输出 `cost`/`rate`：目录的积分单价与宿主 `cost`（美元/百万 token）单位不同，价格只在 README 说明「按积分计费，单价见客户端」。
+### 6.1 embedding 与 rerank 真实调用（2026-12-11，本机已登录 Cookie，`baijiu`）
 
-## 7. 宿主核对（2026-12-11）
+| 请求 | 状态 | 响应要点 |
+|---|---|---|
+| `POST /api/embeddingproxy/embeddings` `{model:"text-embedding-ada-002", input:"hello world"}` | 200 | `object:"list"`，`data[0].embedding` 1536 维，`usage {prompt_tokens:2,total_tokens:2}`，另有 `venusMarker` |
+| 同上，`input:["one","two","three"]` | 200 | 3 条 `data`，`index` 0/1/2，`usage.total_tokens:3` |
+| `{model:"bge-large-zh", input:"你好世界"}` | 200 | `object:"embedding"`、`model:"default"`、1024 维、`usage {prompt_tokens:4,total_tokens:4}` |
+| `{model:"text-embedding-3-small", input:"hello"}` | 200 | `object:"list"`、1536 维 |
+| `POST /api/embeddingproxy/rerank` `{query, documents}` | 200 + 业务错误 | `{"traceId":"…","code":-1,"message":"…executing POST http://venus.serving.venus-skill-reranker-workrally/v1/rerank","data":null}`；`message` 前缀在 `Connection refused (Connection refused)` 与 `venus.serving.venus-skill-reranker-workrally` 之间变化（连续 5 次实测）；加 `model` 参数结果不变 |
+
+- 嵌入在余额 0 的本机账号上返回 200：嵌入不扣积分，或走独立配额。结论只到「实测 200」。
+- rerank 上游服务连接被拒，成功响应形状未实测；插件按 200 业务错误转 502 并附原文。
+
+### 6.2 未验证与风险
+
+- `x-magpie-effort` → `reasoning_effort` 未实测：聊天调用返回 402 `insufficient_quota`。
+- rerank 成功响应未实测：上游 `venus.skill-reranker` 连接被拒。
+- 嵌入模型 `limit.output` 写 1：嵌入没有生成 token 上限，该值只满足宿主字段必填；`limit.context` 取模型公开规格（ada-002 8191、3-small 8191、bge-large-zh 512），未实测。
+- `-external` 模型带档位是刻意保留的原生差异。
+- 聊天模型不输出 `cost`/`rate`：目录积分单价与宿主美元单价单位不同。
+- 计费 tag 只有一个槽位：`未命名` 与 `限额未实测` 优先于 `积分计费`；本机目录 8 条聊天模型都有名称且限额齐全，全部显示 `积分计费`。
+
+## 7. 插件级真实调用（0.1.6，未落宿主）
+
+`loader.fetch` 直接调用，账号为本机 `baijiu`：
 
 | 项 | 结果 |
 |---|---|
-| `magpie quota --json` | workrally 窗口 `{"name":"积分","balance":0,"unit":"积分","balanceText":"0"}`，无 `display:"不限额"`；宿主在插件窗口上补 `used:0`、`remaining:100`、`spent:0`。`magpie providers` 行显示 `● signed in as baijiu`、`24 of 62 models · fetched just now`，无错误状态 |
-| `plugin-providers.json`（`magpie provider models workrally` 后由宿主重写） | 64 条；8 条聊天模型 `cost` 全为 `null`、`rate` 全为 0、`free` 全为 false（插件不输出价格字段，宿主落默认值；本渠道没有 `inputPricePerM === 0` 的模型）；`variants`：`deepseek-v4.1-flash-official` `["low","high","max"]`，两个 `glm-5.3-*-external` `["max","high","low"]`，其余空；无 `disabled` 字段 |
-| `magpie provider models workrally` | `24 exposed of 62 from workrally`（64 条含 2 个 TTS，宿主不计入 provider 模型数；默认只暴露前 24 条） |
+| `/v1/embeddings` `{model:"text-embedding-ada-002", input:"hello world"}` | 200，`{object:"list",data:[{object:"embedding",index:0,dims:1536}],model:"text-embedding-ada-002",usage:{prompt_tokens:2,total_tokens:2}}` |
+| `/v1/embeddings` `{model:"bge-large-zh", input:"你好世界"}` | 200，1024 维，`model:"default"` |
+| `/v1/embeddings` `{input:"hi"}` | 200，默认 `text-embedding-ada-002` |
+| `/v1/embeddings` `{input:[]}` | 400 `invalid_request_error` |
+| `/v1/rerank` | 502 `upstream_error`，`message` 为上游原文 |
+| `usage()` | `{"windows":[{"name":"积分","balance":0,"unit":"积分"}]}`，无 `balanceText`、无 `limit` |
+| `listModels()` | 67 条：8 聊天 + 24 图像 + 30 视频 + 2 音频 + 3 嵌入，无回退标记 |
 
-`variants` 只有 3 条非空：目录里只有这 3 条下发 `reasoning_effort.options`；原生客户端同样只对这 3 条显示档位选择器（`models.md` §1.4，`main.js:1880` 的 `buildBuiltinModels`）。
-
+宿主侧（`magpie provider models workrally`、`plugin-providers.json`、`magpie quota`）需在合并后复跑；0.1.5 的宿主核对保留在 `CHANGELOG.md` 0.1.5。

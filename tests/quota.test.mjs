@@ -40,54 +40,52 @@ afterEach(() => {
   restoreFetch = null
 })
 
-test("total_quota=-1 时以余额为准：balance=0 给数字 0，不给「不限额」", async () => {
+test("8.0 归一：剥货币符号与千分位，K/M 按 1024 进制", () => {
+  assert.equal(quotaInternal.normalizeAmount("$12.40"), 12.4)
+  assert.equal(quotaInternal.normalizeAmount("¥1,234.5"), 1234.5)
+  assert.equal(quotaInternal.normalizeAmount(" 12 345 "), 12345)
+  assert.equal(quotaInternal.normalizeAmount("1.2k"), 1.2 * 1024)
+  assert.equal(quotaInternal.normalizeAmount("2M"), 2 * 1024 * 1024)
+  assert.equal(quotaInternal.normalizeAmount("-1"), -1)
+  assert.equal(quotaInternal.normalizeAmount("abc"), null)
+  assert.equal(quotaInternal.normalizeAmount(""), null)
+  assert.equal(quotaInternal.normalizeAmount(null), null)
+  assert.equal(quotaInternal.normalizeAmount(Number.NaN), null)
+  assert.equal(quotaInternal.normalizeAmount(0), 0)
+})
+
+test("8.2 第 1 行：有余额给余额窗口，不给条也不给 display", async () => {
   stubQuota({
-    total: envelope({ info: { total_quota: -1, used_amount: 0, remaining_quota: -1 } }),
+    total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
     balance: envelope({ credit_balances: [{ name: "积分余额", balance: 0 }] }),
     mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
-  assert.equal(windows.length, 1)
-  assert.deepEqual(windows[0], { name: "积分", balance: 0, unit: "积分", balanceText: "0" })
-  assert.notEqual(windows[0].display, "不限额")
+  assert.deepEqual(windows, [{ name: "积分", balance: 0, unit: "积分" }])
+  assert.equal("balanceText" in windows[0], false, "渠道没有显示文本时不得伪造 balanceText")
+  assert.equal("limit" in windows[0], false)
+  assert.equal("display" in windows[0], false)
 })
 
-test("total_quota=-1 时以余额为准：balance=120", async () => {
-  stubQuota({
-    total: envelope({ info: { total_quota: -1, used_amount: 0 } }),
-    balance: envelope({ balance: 120 }),
-    mode: envelope({ info: { reset_cycle: 3, quota_enabled: false } }),
-  })
-  const { windows } = await usage({ auth: AUTH })
-  assert.deepEqual(windows[0], { name: "积分", balance: 120, unit: "积分", balanceText: "120" })
-})
-
-test("余额优先于额度上限：有余额也有总量时给余额窗口", async () => {
-  stubQuota({
-    total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
-    balance: envelope({ balance: 60 }),
-    mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
-  })
-  const { windows } = await usage({ auth: AUTH })
-  const window = windows[0]
-  assert.equal(window.balance, 60)
-  assert.equal(window.balanceText, "60")
-  assert.equal("limit" in window, false)
-  assert.equal("amount" in window, false)
-  assert.equal("used" in window, false)
-  assert.equal("span" in window, false)
-  assert.equal("display" in window, false)
-})
-
-test("余额带千分位 balanceText", async () => {
+test("8.2 第 1 行：余额取原文显示文本时并给 balanceText", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: -1 } }),
-    balance: envelope({ credit_balances: [{ name: "积分", balance: 12345.6 }] }),
+    balance: envelope({ credit_balances: [{ name: "积分", balance: 12345.6, display: "12,345.6 积分" }] }),
+    mode: envelope({ info: { quota_enabled: false } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", balance: 12345.6, unit: "积分", balanceText: "12,345.6 积分" }])
+})
+
+test("余额字符串按 8.0 归一，货币符号不进入窗口", async () => {
+  stubQuota({
+    total: envelope({}),
+    balance: envelope({ balance: "$12.40" }),
     mode: envelope({ info: { quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
-  assert.equal(windows[0].balance, 12345.6)
-  assert.equal(windows[0].balanceText, "12,345.6")
+  assert.equal(windows[0].balance, 12.4)
+  assert.equal("balanceText" in windows[0], false)
 })
 
 test("credit_balances 名称含「积分」的项优先于 balance 字段", async () => {
@@ -98,40 +96,96 @@ test("credit_balances 名称含「积分」的项优先于 balance 字段", asyn
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows[0].balance, 7)
-  assert.equal(windows[0].balanceText, "7")
 })
 
-test("无余额字段、total_quota=100、used=40 时给总量窗口，不给 span", async () => {
+test("8.2 第 2 行：无余额、limit>0、有已用 → 画条并给 amount/limit/used", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
     balance: envelope({}),
     mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
-  assert.equal(windows.length, 1)
-  const window = windows[0]
-  assert.equal(window.limit, 100)
-  assert.equal(window.amount, 40)
-  assert.equal(window.used, 40)
-  assert.equal(window.unit, "积分")
-  assert.equal("span" in window, false)
-  assert.equal("display" in window, false)
-  assert.equal("balance" in window, false)
+  assert.deepEqual(windows, [{ name: "积分", amount: 40, limit: 100, used: 40, unit: "积分" }])
 })
 
-test("used_amount 缺失时不给 used，用 remaining_quota 推 amount", async () => {
+test("8.2 第 2 行：used 缺失时用 remaining_quota 反推 amount 与 used", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: 100, remaining_quota: 70 } }),
     balance: envelope({}),
     mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
-  const window = windows[0]
-  assert.equal(window.limit, 100)
-  assert.equal(window.amount, 30)
-  assert.equal("used" in window, false)
-  assert.equal("display" in window, false)
-  assert.equal("span" in window, false)
+  assert.deepEqual(windows, [{ name: "积分", amount: 30, limit: 100, used: 30, unit: "积分" }])
+})
+
+test("8.2 第 2 行：只有 limit 没有已用时不画条", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 100 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [])
+})
+
+test("8.2 第 3 行：limit=0 且 amount>0 给「已用尽」", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 0, used_amount: 40 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", unit: "积分", display: "已用尽" }])
+})
+
+test("8.2 第 4 行：limit=0 且 amount 为 0 或缺失给「无可用额度」", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 0 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", unit: "积分", display: "无可用额度" }])
+})
+
+test("8.2 第 5 行：limit<0 给「未设上限」，不是不限额", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1, used_amount: 0, remaining_quota: -1 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", unit: "积分", display: "未设上限" }])
+})
+
+test("8.2 第 6 行：amount/limit/balance/used 全缺失给「未提供额度数据」", async () => {
+  stubQuota({
+    total: envelope({}),
+    balance: envelope({}),
+    mode: envelope({}),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", unit: "积分", display: "未提供额度数据" }])
+})
+
+test("8.2 第 7 行：无 limit 无 balance，只有 used/amount 时不出窗口", async () => {
+  stubQuota({
+    total: envelope({ info: { used_amount: 10 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [])
+})
+
+test("quota_enabled=false 时 limit 按缺失处理：只有 used 时不出窗口", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 100, used_amount: 10 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { reset_cycle: 3, quota_enabled: false } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [])
 })
 
 test("任何 reset_cycle 都不输出 span", async () => {
@@ -148,38 +202,6 @@ test("任何 reset_cycle 都不输出 span", async () => {
   }
 })
 
-test("quota_enabled=false 且无余额时不画总量条，给未提供额度数据", async () => {
-  stubQuota({
-    total: envelope({ info: { total_quota: 100, used_amount: 10 } }),
-    balance: envelope({}),
-    mode: envelope({ info: { reset_cycle: 3, quota_enabled: false } }),
-  })
-  const { windows } = await usage({ auth: AUTH })
-  assert.deepEqual(windows[0], { name: "积分", unit: "积分", display: quotaInternal.missingDisplay })
-  assert.equal("limit" in windows[0], false)
-  assert.equal("balance" in windows[0], false)
-})
-
-test("total_quota 为 -1 且无余额时给未提供额度数据", async () => {
-  stubQuota({
-    total: envelope({ info: { total_quota: -1, used_amount: 0, remaining_quota: -1 } }),
-    balance: envelope({}),
-    mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
-  })
-  const { windows } = await usage({ auth: AUTH })
-  assert.deepEqual(windows[0], { name: "积分", unit: "积分", display: "未提供额度数据" })
-})
-
-test("三个接口都无字段时给未提供额度数据", async () => {
-  stubQuota({
-    total: envelope({}),
-    balance: envelope({}),
-    mode: envelope({}),
-  })
-  const { windows } = await usage({ auth: AUTH })
-  assert.deepEqual(windows[0], { name: "积分", unit: "积分", display: "未提供额度数据" })
-})
-
 test("总量与周期接口失败时仍返回余额窗口", async () => {
   stubQuota({
     total: failure(),
@@ -188,7 +210,6 @@ test("总量与周期接口失败时仍返回余额窗口", async () => {
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows[0].balance, 9)
-  assert.equal(windows[0].balanceText, "9")
   assert.equal("limit" in windows[0], false)
 })
 
@@ -200,7 +221,7 @@ test("余额与周期接口失败时仍返回总量窗口", async () => {
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows[0].limit, 100)
-  assert.equal(windows[0].used, 40)
+  assert.equal(windows[0].amount, 40)
   assert.equal("span" in windows[0], false)
 })
 

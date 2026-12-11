@@ -2,7 +2,7 @@
 
 证据等级标注：**[实证]** = 从 asar/解包产物中原样读到；**[推断]** = 由代码结构合理推导，未直接看到常量；**[未决]** = 尚未搞清。
 
-安装包：`C:\Users\baijiuya\Downloads\workrally-0.9.27-win-x64-setup.exe`（313 MB，PE32 i386，NSIS-3 Unicode，CompanyName=WorkRally Team，ProductName=WorkRally，版本 0.9.27，LegalCopyright "Copyright _ Tencent"）。未运行 setup.exe。
+安装包：本机已有安装包 `C:\Users\baijiuya\Downloads\workrally-0.9.27-win-x64-setup.exe`（未记录可公开下载的 URL）。版本 0.9.27，313225544 字节，PE32 i386，NSIS-3 Unicode，CompanyName=WorkRally Team，ProductName=WorkRally，LegalCopyright "Copyright _ Tencent"，SHA256 `1551a490362a0ff406a2e266e97c07f1b70f6cfb4b5e6b4e062b18d8441fbc43`（`certutil -hashfile workrally-0.9.27-win-x64-setup.exe SHA256`）。未运行 setup.exe。
 
 ---
 
@@ -99,9 +99,9 @@ Top 60 大文件见 `asar-filelist.json`（按 size 降序，含每文件 size/u
 6. 切换企业/项目：`POST /zenstudio/api/switch-login {corp_id}` 返回新的 `set-cookie`，再写回 defaultSession（`main.js:2001` `switchCorp`）。
 7. 退出登录：`oi.clearCookie()` 删除 server 域下所有 Cookie（`main.js:1857` `clearCookie`）。
 
-本地落盘位置 **[推断，基于 Electron 标准布局 + env-init 常量]**：
+本地落盘位置 **[实证，本机文件实测，见 `login.md` 第 5 节]**：
 - Electron `userData` = `%APPDATA%\WorkRally`（`app.setName("WorkRally")`，`main.js:4040` `jbt="WorkRally"`；`app.setAppUserModelId("com.tencent.workrally")`，`main.js:5185`）。
-- **主登录态 Cookie**：`%APPDATA%\WorkRally\Cookies`（Chromium SQLite；值受 Chromium os_crypt/DPAPI 保护，需同用户态解密）。domain=`workrally.qq.com`。
+- **主登录态 Cookie**：`%APPDATA%\WorkRally\Network\Cookies`（Chromium SQLite；值受 Chromium os_crypt/DPAPI 保护，需同用户态解密）。domain=`workrally.qq.com`。在 `Network` 子目录，不是根目录 `Cookies`；证据见 `login.md` 第 5 节表首行（本机目录实测）与第 10 节纠错表第 2 行。
 - 登录临时会话分区：`%APPDATA%\WorkRally\Partitions\login\...`（`persist:login`，每次登录前 `clearStorageData`，登录后仍保留分区目录）。
 - 应用配置根 `APP_HIDE_DIR` = `%USERPROFILE%\.workrally`（`env-init.js:2:2034`）：`global.json`（`{activeInstanceId:personal}`，`main.js:1382`）、`models.json`（自定义模型，`main.js:1698` `Con="models.json"`）、`app-env.json`、`agents\personal\{AGENTS.md,PERSONA.md,identity.json,...}`、`agents\personal\plugins`。
 - 业务数据库：`%APPDATA%\WorkRally\dbs\workrally.db`（`DB_DIR`+`DB_NAME=workrally.db`，`env-init.js:2`；better-sqlite3 + drizzle）。
@@ -134,7 +134,7 @@ Token 字段：主产品没有单独 token 字段，鉴权即 Cookie 串；知�
 - **计费业务类型枚举**：`desktop-model-inner`、`desktop-app-inner`、`desktop-unknown-inner`、`desktop-model-outer`、`desktop-app-outer`、`desktop-unknown-outer`、`desktop-canvas`、`desktop_canvas_workflow`、`desktop_gen_studio_image`…（`main.js:2366` 附近常量 `Do`）。
 - **成本看板**：`/zenvfx/api/trpc/CostDashboard`（`renderer/assets/index-byEfo8zH.js:2:7742`）。
 - **充值/会员页**：`/token/user/pay-management`、`/token/admin/pay-management`（`renderer/assets/main-Cn3QhKuG.js:5279`）；支付弹窗标题含「积分充值」「会员充值」（`main.js:4040` 附近）。
-- **额度判定在上游**：客户端没有独立的「余额/额度查询」接口；超额由 llmproxy 返回 `429 insufficient_quota` 等，客户端识别正则 `quota_exceeded|insufficient_quota|insufficient_balance|额度已用尽|额度不足|积分不足|余额不足`（`main.js:561:2997`、`main.js:1857` `vun`）。**[实证]**
+- **额度有独立查询接口，判定分两层**：客户端有余额/额度接口。`Billing/GetBalance` 返回积分余额（`balance`，回退 `present_balance`），`Billing/GetCorpTotalQuota` 返回 `total_quota`/`used_amount`/`remaining_quota`，`Billing/GetCorpQuotaMode` 返回 `mode`/`quota_enabled`/`reset_cycle`；另有 `Billing/GetMyQuota`、`GetMyProjectQuota`。调用链见 `quota-tasks.md` A5 表（第 76–83 行），字段语义见 A6（第 104–118 行）。超额兜底仍由 llmproxy 返回的 `429 insufficient_quota` 等文案识别（客户端正则 `quota_exceeded|insufficient_quota|insufficient_balance|额度已用尽|额度不足|积分不足|余额不足`，`main.js:561:2997`、`main.js:1857` `vun`）。**[实证]**
 - 套餐/权益下发：`GET /zenstudio/api/getShiplyConfig`（功能开关 toggles，`main.js:2001:13392`）。
 
 ---
@@ -186,9 +186,15 @@ Token 字段：主产品没有单独 token 字段，鉴权即 Cookie 串；知�
 
 ## 11. 未决 / 待补
 
-- Cookie 具体字段名（`uin`/`skey`/`p_skey` 等）未在代码中硬编码，运行时才知道；需实际登录抓一次 Cookie 名。**[未决]**
-- `%APPDATA%\WorkRally\Cookies` 的 os_crypt 是否启用（Electron 默认启用 DPAPI），需在真实用户目录确认。**[未决]**
+本节只保留仍未解决的项。原先列在这里、现已解决的旧结论已按下列引用改写：
+
+- Cookie 键名已解：`koa:sess(.sig)`、`zuid(.sig)`、`zaccesstoken(.sig)`、`zdeviceid(.sig)` 共 8 个，见 `login.md` 第 4 节表（第 70–79 行）与第 10 节纠错表第 1 行。
+- Cookie 库加密已解：`encrypted_value` 前缀 `v10`，`Local State` 的 `os_crypt.encrypted_key` 为 DPAPI 包裹，见 `login.md` 第 5 节（第 91–92、104–106 行）。
+- `desktopModels` 全量已解：8 条聊天模型与字段映射见 `models.md` 第 1 节；任务目录 62 条见 `task-models.md` 第 3 节。
+- 余额来源已解：`Billing/GetBalance` 等五个 Billing 方法，见 `quota-tasks.md` A5（第 76–83 行）。
+
+仍未解决：
+
 - `workrally.qq.com` 的 `/zenstudio/api/*`、`/zenvfx/*` 完整后端路由表（客户端只覆盖被调用的子集）。**[未决]**
-- `desktopModels` 返回的真实模型全集，需登录后调接口才知道（客户端只做映射，未硬编码全集）。**[未决]**
 - 请求签名：`main.js` 中未见对 `/zenstudio/*` 的显式签名参数（仅 Cookie + 监控埋点 `traceId`/`spanId`）；是否有服务端下发的额外头需实测。**[未决]**
-- 额度数值来源（"剩余积分"具体接口）未在客户端发现；判定依赖上游 429 文案。**[未决]**
+- `Billing` 各方法的真实响应包裹层（字段是否都在 `response` 下）需实测确认，见 `quota-tasks.md` 未决第 1 条。**[未决]**

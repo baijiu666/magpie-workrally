@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
 
 import plugin from "../index.mjs"
-import { failureFromResponse, errorResponse, trpc } from "../src/http.mjs"
+import { businessFailureOf, failureFromResponse, errorResponse, trpc } from "../src/http.mjs"
 
 const originalFetch = globalThis.fetch
 let restoreFetch = null
@@ -104,4 +104,34 @@ test("插件 fetch 对 200 且 code 0 的响应原样放行", async () => {
   const response = await loader.fetch("https://workrally.qq.com/zenstudio/api/ping", { method: "POST", body: "{}" })
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { code: 0, ack: 1 })
+})
+
+test("200 + 未知业务错误码转 502 并保留原文", () => {
+  const payload = { traceId: "t", code: -1, message: "Connection refused executing POST http://venus/x", data: null }
+  const mapped = errorResponse(businessFailureOf({ status: 200 }, payload))
+  assert.equal(mapped.status, 502)
+})
+
+test("200 + 字符串业务码按语义转码", async () => {
+  const quota = errorResponse(businessFailureOf({ status: 200 }, { code: "insufficient_quota", msg: "积分不足" }))
+  assert.equal(quota.status, 402)
+  assert.equal(quota.headers.get("x-magpie-sign-in"), "kept")
+  const signIn = errorResponse(businessFailureOf({ status: 200 }, { code: "401", msg: "登录失效" }))
+  assert.equal(signIn.status, 401)
+  assert.equal(signIn.headers.get("x-magpie-sign-in"), "expired")
+  const notFound = errorResponse(businessFailureOf({ status: 200 }, { code: 404, msg: "任务不存在" }))
+  assert.equal(notFound.status, 404)
+  const limited = errorResponse(businessFailureOf({ status: 200 }, { code: 429, msg: "请求过于频繁" }))
+  assert.equal(limited.status, 429)
+})
+
+test("200 + error.message 无 code 时按 502", () => {
+  const mapped = errorResponse(businessFailureOf({ status: 200 }, { error: { message: "对象不可用" } }))
+  assert.equal(mapped.status, 502)
+})
+
+test("成功信封不误判为业务错误", () => {
+  assert.equal(businessFailureOf({ status: 200 }, { retCode: 0, error: { code: 0, message: "" }, response: {} }), null)
+  assert.equal(businessFailureOf({ status: 200 }, { code: 0, ack: 1 }), null)
+  assert.equal(businessFailureOf({ status: 200 }, { results: [] }), null)
 })

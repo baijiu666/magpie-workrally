@@ -1,12 +1,14 @@
 import { homedir } from "node:os"
 import { join } from "node:path"
+import { PATHS } from "./src/config.mjs"
 import { EFFORT_HEADER, chat } from "./src/chat.mjs"
 import { EXPORT_ACTION, EXPORT_ACTION_ID, exportAccounts } from "./src/export-accounts.mjs"
-import { ERROR_TEXT, RallyError, baseHeaders, cookieHeader, errorResponse, failureFromResponse, request, sanitizeText } from "./src/http.mjs"
+import { ERROR_TEXT, RallyError, baseHeaders, businessFailureOf, cookieHeader, errorResponse, parseObjectOrNull, request, sanitizeText } from "./src/http.mjs"
 import { importAccounts, methods } from "./src/login.mjs"
 import { SERVER, provider, providerId } from "./src/manifest.mjs"
 import { listModels } from "./src/models.mjs"
 import { usage } from "./src/quota.mjs"
+import { embeddings, rerank } from "./src/retrieval.mjs"
 import { createVideo, generateImages, getVideo, speech, videoContent } from "./src/tasks.mjs"
 
 const PROVIDER_ID = providerId()
@@ -32,19 +34,8 @@ function videoIdOf(pathname, suffix) {
 }
 
 function mappedEnvelope(response, text) {
-  let payload
-  try {
-    payload = JSON.parse(text)
-  } catch {
-    return null
-  }
-  if (!payload || typeof payload !== "object") return null
-  const code = Number(payload.error?.code ?? payload.code)
-  if (response.ok && code !== 401 && code !== 402 && code !== 403 && code !== 429) return null
-  return failureFromResponse(response, payload)
+  return businessFailureOf(response, parseObjectOrNull(text))
 }
-
-const FORWARDABLE_PREFIXES = ["/api/llmproxy/", "/zenstudio/api/", "/zenvfx/api/"]
 
 function unsupportedImagesEditsResponse() {
   return Response.json(
@@ -62,7 +53,7 @@ function unsupportedEndpointResponse(method, pathname) {
 
 async function dispatchFetch(incoming, auth) {
   const url = new URL(incoming.url)
-  if (url.pathname.endsWith("/images/edits")) return unsupportedImagesEditsResponse()
+  if (url.pathname.endsWith(PATHS.imageEdits)) return unsupportedImagesEditsResponse()
   if (!cookieHeader(auth)) {
     return errorResponse(new RallyError(ERROR_TEXT.signInMissing, { status: 401, code: "401", signIn: "expired" }))
   }
@@ -77,6 +68,8 @@ async function dispatchFetch(incoming, auth) {
       signal,
     })
   }
+  if (url.pathname.endsWith("/embeddings")) return embeddings({ auth, body: await readJsonBody(incoming), signal })
+  if (url.pathname.endsWith("/rerank")) return rerank({ auth, body: await readJsonBody(incoming), signal })
   if (url.pathname.endsWith("/images/generations")) return generateImages({ auth, body: await readJsonBody(incoming), signal })
   if (url.pathname.endsWith("/audio/speech")) return speech({ auth, body: await readJsonBody(incoming), signal })
   if (url.pathname.endsWith("/videos")) return createVideo({ auth, body: await readJsonBody(incoming), signal })
@@ -87,7 +80,7 @@ async function dispatchFetch(incoming, auth) {
   const videoId = videoIdOf(url.pathname, "")
   if (videoId) return getVideo({ auth, id: videoId, signal })
 
-  if (!FORWARDABLE_PREFIXES.some((prefix) => url.pathname.startsWith(prefix))) {
+  if (!PATHS.forwardable.some((prefix) => url.pathname.startsWith(prefix))) {
     return unsupportedEndpointResponse(verb, url.pathname)
   }
 

@@ -1,3 +1,4 @@
+import { CAPABILITIES, PATHS } from "./config.mjs"
 import { RallyError, errorResponse, request, trpc } from "./http.mjs"
 import { SERVER, provider } from "./manifest.mjs"
 
@@ -20,8 +21,8 @@ const IMAGE_TO_VIDEO_TEMPLATE = "image_to_video"
 const REFERENCE_TO_VIDEO_TEMPLATE = "reference_to_video"
 const TEXT_TO_AUDIO_TEMPLATE = "text_to_audio"
 
-const AUDIO_CAPABILITIES = [12, 14, 15, 106]
-const SPEECH_CAPABILITIES = new Set([12, 106])
+const AUDIO_CAPABILITIES = CAPABILITIES.audioCatalog
+const SPEECH_CAPABILITIES = CAPABILITIES.speech
 const AUDIO_CONFIG_FIELD_MAP = {
   audio_format: "format",
   audio_sample_rate: "sample_rate",
@@ -273,7 +274,7 @@ function dimensionsOf(size, fallback) {
 
 async function resolveProjectId({ auth, signal }) {
   try {
-    const response = await request({ auth, path: "/zenstudio/api/user", method: "GET", baseURL: SERVER, signal })
+    const response = await request({ auth, path: PATHS.user, method: "GET", baseURL: SERVER, signal })
     const payload =
       response instanceof Response
         ? response.ok
@@ -720,7 +721,7 @@ export async function speech({ auth, body, signal }) {
   try {
     const audioModel = await loadAudioModel({ auth, id: model, signal })
     if (!audioModel) return errorResponse(failureOf(`未知音频模型：${model}`, 400, "invalid_request"))
-    if (!audioModel.capabilities.some((value) => SPEECH_CAPABILITIES.has(value))) {
+    if (!audioModel.capabilities.some((value) => SPEECH_CAPABILITIES.includes(value))) {
       return errorResponse(
         failureOf(`音频模型 ${model} 不是 OpenAI TTS 形状，暂不支持 /v1/audio/speech`, 400, "invalid_request"),
       )

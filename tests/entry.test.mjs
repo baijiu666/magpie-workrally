@@ -90,6 +90,82 @@ test("/v1/audio/speech 路由到 speech()", async () => {
   assert.equal(calls.length, 0)
 })
 
+test("/v1/embeddings 路由到嵌入通道并返回 list 形状", async () => {
+  const paths = []
+  stubFetch(async (request) => {
+    paths.push(new URL(request.url).pathname)
+    return new Response(
+      JSON.stringify({ object: "list", data: [{ object: "embedding", index: 0, embedding: [0.1] }], model: "text-embedding-ada-002", usage: { prompt_tokens: 1, total_tokens: 1 } }),
+      { status: 200, headers: { "content-type": "application/json" } },
+    )
+  })
+  const hooks = plugin.server()
+  const loader = await hooks.auth.loader(async () => ACCOUNT)
+  const response = await loader.fetch("https://workrally.qq.com/v1/embeddings", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "text-embedding-ada-002", input: "你好" }),
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(paths, ["/api/embeddingproxy/embeddings"])
+  const payload = await response.json()
+  assert.equal(payload.object, "list")
+  assert.equal(payload.data[0].index, 0)
+})
+
+test("/v1/rerank 路由到重排序通道并返回 results", async () => {
+  const paths = []
+  stubFetch(async (request) => {
+    paths.push(new URL(request.url).pathname)
+    return new Response(JSON.stringify({ results: [{ index: 0, relevance_score: 0.8 }] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    })
+  })
+  const hooks = plugin.server()
+  const loader = await hooks.auth.loader(async () => ACCOUNT)
+  const response = await loader.fetch("https://workrally.qq.com/v1/rerank", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "any", query: "苹果", documents: ["苹果是水果"] }),
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(paths, ["/api/embeddingproxy/rerank"])
+  assert.deepEqual(await response.json(), { results: [{ index: 0, relevance_score: 0.8 }] })
+})
+
+test("没有账号时嵌入请求返回 401 与固定文案", async () => {
+  stubFetch(() => {
+    throw new Error("不应向上游发请求")
+  })
+  const hooks = plugin.server()
+  const loader = await hooks.auth.loader(async () => null)
+  const response = await loader.fetch("https://workrally.qq.com/v1/embeddings", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ input: "你好" }),
+  })
+  assert.equal(response.status, 401)
+  const payload = await response.json()
+  assert.equal(payload.error.message, "所有账号已退出登录，请重新登录")
+  assert.equal(response.headers.get("x-magpie-sign-in"), "expired")
+})
+
+test("转发路径的 200 业务错误码转成 502 并附原文", async () => {
+  stubFetch(async () =>
+    new Response(JSON.stringify({ code: 500123, msg: "内部服务异常" }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    }),
+  )
+  const hooks = plugin.server()
+  const loader = await hooks.auth.loader(async () => ACCOUNT)
+  const response = await loader.fetch("https://workrally.qq.com/zenstudio/api/ping", { method: "POST", body: "{}" })
+  assert.equal(response.status, 502)
+  const payload = await response.json()
+  assert.equal(payload.error.message, "内部服务异常")
+})
+
 test("x-magpie-effort 头写入聊天请求的 reasoning_effort", async () => {
   let sentBody = null
   stubFetch(async (request) => {

@@ -1,8 +1,9 @@
 import { randomBytes } from "node:crypto"
+import { PATHS } from "./config.mjs"
 import { SERVER } from "./manifest.mjs"
-import { baseHeaders, errorResponse, failureFromResponse, parseObject, request } from "./http.mjs"
+import { baseHeaders, businessFailureOf, errorResponse, failureFromResponse, parseObject, request } from "./http.mjs"
 
-const CHAT_COMPLETION_PATH = "/api/llmproxy/chat/completions"
+const CHAT_COMPLETION_PATH = PATHS.chatCompletions
 export const EFFORT_HEADER = "x-magpie-effort"
 const EFFORT_PATTERN = /^[a-z]{3,16}$/
 
@@ -40,15 +41,7 @@ function chatHeaders(auth, threadId) {
 }
 
 function isBusinessFailure(payload) {
-  if (!payload || typeof payload !== "object") return false
-  const envelope = payload.error
-  if (envelope && typeof envelope === "object") {
-    const envelopeCode = Number(envelope.code)
-    if (Number.isFinite(envelopeCode) && envelopeCode !== 0) return true
-    if (String(envelope.message ?? "").trim()) return true
-  }
-  const code = payload.code
-  return code !== undefined && code !== null && String(code).trim() !== "" && String(code) !== "0"
+  return Boolean(businessFailureOf({ status: 200 }, payload))
 }
 
 function passthroughResponse(response) {

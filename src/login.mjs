@@ -324,6 +324,9 @@ const COOKIE_QUERY = `SELECT host_key, name, hex(encrypted_value) AS encrypted_h
 
 const SQLITE_DRIVER_IDS = Object.freeze(["bun:sqlite", "node:sqlite"])
 const COOKIE_READ_ATTEMPT_LIMIT = 160
+const OCCUPIED_RETRY_TIMES = 2
+const OCCUPIED_RETRY_DELAY_MS = 300
+const IMPORT_CONCURRENCY = 8
 
 function bunSqliteReader() {
   return {
@@ -407,47 +410,65 @@ async function queryThroughReaders(readers, databaseFile) {
   return { rows: null, failures }
 }
 
-export async function readCookieValues({ cookieDatabase, decryptValue, readers = defaultSqliteReaders(), copyDatabase = copyCookieDatabaseToTemp } = {}) {
+async function readCookieValuesOnce({ cookieDatabase, readers, copyDatabase }) {
   const failures = []
   const direct = await queryThroughReaders(readers, cookieDatabase)
-  let rows = direct.rows
   failures.push(...direct.failures)
+  if (direct.rows) return { rows: direct.rows, failures }
   let temporaryDirectory = ""
   try {
-    if (!rows) {
-      try {
-        temporaryDirectory = copyDatabase(cookieDatabase)
-        const copied = await queryThroughReaders(
-          readers.filter((reader) => SQLITE_DRIVER_IDS.includes(reader.id)),
-          join(temporaryDirectory, "Cookies"),
-        )
-        rows = copied.rows
-        failures.push(...copied.failures)
-      } catch (error) {
-        failures.push(`内存复制副本：${sanitizeText(error?.message ?? error, COOKIE_READ_ATTEMPT_LIMIT)}`)
-      }
-    }
-    if (!rows) {
-      throw new RallyError(
-        `无法读取 ${provider.name} 的 Cookie 数据库 ${cookieDatabase}。已尝试 bun:sqlite 只读打开、node:sqlite 只读打开、sqlite3 命令行只读查询、内存复制副本读取。请在 ${provider.name} 客户端关闭后重试，或改用浏览器登录。原因：${failures.join("；")}`,
-        { status: 400, code: "sqlite_locked" },
-      )
-    }
-    const values = new Map()
-    for (const row of rows) {
-      if (!String(row?.host_key ?? "").toLowerCase().includes(COOKIE_HOST)) continue
-      const name = String(row?.name ?? "")
-      if (!COOKIE_NAMES.includes(name)) continue
-      const encryptedHex = String(row?.encrypted_hex ?? "").trim()
-      const value = encryptedHex
-        ? decryptValue(Buffer.from(encryptedHex, "hex"), row.host_key)
-        : String(row?.value ?? "")
-      if (value) values.set(name, value)
-    }
-    return values
+    temporaryDirectory = copyDatabase(cookieDatabase)
+    const copied = await queryThroughReaders(
+      readers.filter((reader) => SQLITE_DRIVER_IDS.includes(reader.id)),
+      join(temporaryDirectory, "Cookies"),
+    )
+    failures.push(...copied.failures)
+    return { rows: copied.rows, failures }
+  } catch (error) {
+    failures.push(`内存复制副本：${sanitizeText(error?.message ?? error, COOKIE_READ_ATTEMPT_LIMIT)}`)
+    return { rows: null, failures }
   } finally {
     if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true })
   }
+}
+
+function cookieValuesOf(rows, decryptValue) {
+  const values = new Map()
+  for (const row of rows) {
+    if (!String(row?.host_key ?? "").toLowerCase().includes(COOKIE_HOST)) continue
+    const name = String(row?.name ?? "")
+    if (!COOKIE_NAMES.includes(name)) continue
+    const encryptedHex = String(row?.encrypted_hex ?? "").trim()
+    const value = encryptedHex
+      ? decryptValue(Buffer.from(encryptedHex, "hex"), row.host_key)
+      : String(row?.value ?? "")
+    if (value) values.set(name, value)
+  }
+  return values
+}
+
+function waitForRetry(milliseconds) {
+  return new Promise((resolve) => setTimeout(resolve, milliseconds))
+}
+
+export async function readCookieValues({
+  cookieDatabase,
+  decryptValue,
+  readers = defaultSqliteReaders(),
+  copyDatabase = copyCookieDatabaseToTemp,
+  wait = waitForRetry,
+} = {}) {
+  let failures = []
+  for (let attempt = 0; attempt <= OCCUPIED_RETRY_TIMES; attempt += 1) {
+    if (attempt > 0) await wait(OCCUPIED_RETRY_DELAY_MS)
+    const outcome = await readCookieValuesOnce({ cookieDatabase, readers, copyDatabase })
+    failures = outcome.failures
+    if (outcome.rows) return cookieValuesOf(outcome.rows, decryptValue)
+  }
+  throw new RallyError(
+    `${cookieDatabase} 被客户端占用，请关闭后重试。已尝试 bun:sqlite 只读打开、node:sqlite 只读打开、sqlite3 命令行只读查询、内存复制副本读取，共 ${OCCUPIED_RETRY_TIMES + 1} 次。原因：${failures.join("；")}`,
+    { status: 400, code: "sqlite_locked" },
+  )
 }
 
 function cookieDirectoryOf({ platform, env, homeDirectory }) {
@@ -507,21 +528,31 @@ function cookieListOfEntry(entry) {
   return cookies.length > 0 ? cookies : [text]
 }
 
+async function mapWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length)
+  let cursor = 0
+  const runners = Array.from({ length: Math.min(limit, items.length) }, async () => {
+    while (cursor < items.length) {
+      const index = cursor
+      cursor += 1
+      results[index] = await worker(items[index], index)
+    }
+  })
+  await Promise.all(runners)
+  return results
+}
+
 export async function importAccounts(texts, { signal } = {}) {
   const entries = Array.isArray(texts) ? texts.map((text) => String(text ?? "").trim()).filter(Boolean) : []
   if (entries.length === 0) return [await importFromLocal({ signal })]
-  const results = []
-  for (const entry of entries) {
-    for (const cookie of cookieListOfEntry(entry)) {
-      if (!cookieHeader({ key: cookie })) {
-        results.push({ type: "failed", error: "导入内容里没有可用 Cookie：需要导出账号 JSON 或 name=value 形式的 Cookie 串" })
-        continue
-      }
-      const account = await readAccount({ cookie, signal }).catch(() => null)
-      results.push(account ?? { type: "failed", error: `${provider.name} 导入的 Cookie 无效或已失效` })
+  const cookies = entries.flatMap(cookieListOfEntry)
+  return mapWithConcurrency(cookies, IMPORT_CONCURRENCY, async (cookie) => {
+    if (!cookieHeader({ key: cookie })) {
+      return { type: "failed", error: "导入内容里没有可用 Cookie：需要导出账号 JSON 或 name=value 形式的 Cookie 串" }
     }
-  }
-  return results
+    const account = await readAccount({ cookie, signal }).catch(() => null)
+    return account ?? { type: "failed", error: `${provider.name} 导入的 Cookie 无效或已失效` }
+  })
 }
 
 export const _internal = { probeWindow, loginCookieNames, isLoggedIn, createLoginMethods, readCookieValues, defaultSqliteReaders }
