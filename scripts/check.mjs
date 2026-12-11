@@ -391,24 +391,45 @@ if (existsSync(quotaPath)) {
       "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({ balance: 0 }),
       "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
     })
-    const unlimited = await quotaModule.usage({ auth: { cookie: "a=b" } })
+    const balanced = await quotaModule.usage({ auth: { cookie: "a=b" } })
+    const balancedWindow = balanced.windows[0] ?? {}
     expect(
-      unlimited.windows.length === 1 && unlimited.windows[0].display === "不限额" && !("balance" in unlimited.windows[0]),
-      "不限额度显示「不限额」，不给 balance",
-      `实际 ${JSON.stringify(unlimited.windows)}`,
+      balancedWindow.balance === 0 &&
+        balancedWindow.balanceText === "0" &&
+        balancedWindow.display !== "不限额" &&
+        !("limit" in balancedWindow),
+      "余额优先于额度上限：total_quota=-1 且有余额 0 时给数字 0，不给「不限额」",
+      `实际 ${JSON.stringify(balanced.windows)}`,
     )
 
     stubQuota({
       "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: 100, used_amount: 40 } }),
-      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({ balance: 60 }),
+      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({}),
       "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
     })
     const counted = await quotaModule.usage({ auth: { cookie: "a=b" } })
     const countedWindow = counted.windows[0] ?? {}
     expect(
-      countedWindow.limit === 100 && countedWindow.amount === 40 && !("span" in countedWindow) && !("display" in countedWindow),
-      "有总量时画条，不输出 span 与 display",
+      countedWindow.limit === 100 &&
+        countedWindow.amount === 40 &&
+        !("span" in countedWindow) &&
+        !("display" in countedWindow) &&
+        !("balance" in countedWindow),
+      "无余额、有总量时画条，不输出 span 与 display",
       `实际 ${JSON.stringify(countedWindow)}`,
+    )
+
+    stubQuota({
+      "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: { total_quota: -1 } }),
+      "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope({}),
+      "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+    })
+    const missing = await quotaModule.usage({ auth: { cookie: "a=b" } })
+    const missingWindow = missing.windows[0] ?? {}
+    expect(
+      missingWindow.display === "未提供额度数据" && !("balance" in missingWindow) && !("limit" in missingWindow),
+      "无余额且无总量时给「未提供额度数据」",
+      `实际 ${JSON.stringify(missing.windows)}`,
     )
   } catch (error) {
     expect(false, "额度窗口可构建", String(error?.message ?? error))

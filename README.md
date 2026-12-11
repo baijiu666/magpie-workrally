@@ -31,14 +31,14 @@
 - 视觉按实测：`hy4` 写 true，`minimax-m3-external` 写 false。
 - 价格：不提供 `cost`/`rate`。目录的 `inputPricePerM`/`outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 是渠道积分单价，宿主 `cost` 按美元/百万 token 渲染与统计，单位不同，故不映射。按积分计费，单价见客户端；`inputPricePerM === 0` 时给 `free: true`。
 - 推理档位：目录 `reasoning_effort.options` 输出为 `variants`；没有合法档位的模型 `reasoning: false`。宿主选中的档位经 `x-magpie-effort` 写入请求体 `reasoning_effort`（未实测，见已知限制）。
-- 额度：`total_quota` 为负数或 `quota_enabled=false` 时显示「不限额」，不给 `balance`；有总量时画条，不写 `span`/`display`（`src/quota.mjs`）。
+- 额度：以 `Billing/GetBalance` 的积分余额为准，余额 0 如实显示 0；无余额且 `total_quota>0`、`quota_enabled!==false` 时按总量画条，不写 `span`/`display`；都没有时显示「未提供额度数据」（`src/quota.mjs`）。`total_quota=-1` 只表示企业未设上限，不是「不限额」。
 - 计费：积分计费；额度窗口单位为「积分」。
 - 并发：没有 `maxConcurrency`；全档真实调用返回 HTTP 402 `insufficient_quota`，未取得并发样本。
 
 ## 已知限制
 
 - 积分计费：没有套餐、到期、自动续费；额度只有积分窗口。
-- 不限额度显示为「不限额」文字窗口，不显示数字。宿主按 `total_quota<0` 或 `quota_enabled=false` 判定为不限额度。
+- 额度上限与余额：`total_quota=-1` 表示企业未设额度上限，不等于不限额，也不表示有积分。展示以余额为准；本机账号余额 0，真实调用返回 402 `insufficient_quota`。
 - 图像/视频模型占用聊天列表名额：宿主把图像/视频模型也算进聊天模型列表（宿主 #2792），插件照目录列出，分组由宿主决定。
 - 无并发值：账号积分耗尽，未取得任何成功调用样本。
 - 推理档位与 `reasoning_effort` 未实测：账号积分耗尽，无法发真实请求。

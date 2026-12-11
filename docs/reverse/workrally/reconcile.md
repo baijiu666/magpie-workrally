@@ -1,4 +1,4 @@
-# WorkRally 逆向结论与代码对账（0.1.4）
+# WorkRally 逆向结论与代码对账（0.1.5）
 
 逐条列逆向结论、代码落点、是否一致、处理。证据取自 `docs/reverse/workrally/` 与 `workrally-reverse/asar`。行号指本仓库当前文件。
 
@@ -35,10 +35,12 @@
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 总额/已用/剩余来自 `Billing/GetCorpTotalQuota` 的 `total_quota`/`used_amount`/`remaining_quota`；`reset_cycle` 与 `quota_enabled` 来自 `GetCorpQuotaMode`（`quota-tasks.md` A5，第 80、109–112 行） | `src/quota.mjs:53`（`usage`）、`src/quota.mjs:31`（`countedWindowOf`） | 一致 | 不动 |
-| `total_quota` 为负数或 `quota_enabled=false` 表示不限额度（`quota-tasks.md` 第 109 行） | `src/quota.mjs:25`（`unlimitedOf`） | 不一致（0.1.3 在 `total_quota<0` 时退回 `balance`，本机账号余额 0，宿主按已用 100% 跳过账号） | 已改：给纯文字窗口 `{name:"积分", unit:"积分", display:"不限额"}`，不给 `balance` |
-| 宿主只认真实总量画条；`display` 只在文字窗口生效；`span` 没有真实锚点会永远显示"30 天后重置"（宿主 `internal/provider/quotas.go`、`assets/app.js:14750`） | `src/quota.mjs:31`、`src/quota.mjs:53` | 不一致（0.1.3 在画条窗口写 `display` 与 `span`） | 已改：画条窗口只给 `name/limit/amount/used/unit`，删除 `span` 与 `display` |
-| 只有余额、没有总量时用 `balance` + `balanceText`（skill 8.3；宿主 0.1.6037+） | `src/quota.mjs:31`（余额分支） | 一致 | 保留为兜底：总量与 `quota_enabled` 都拿不到时才用 |
+| 总额/已用/剩余来自 `Billing/GetCorpTotalQuota` 的 `total_quota`/`used_amount`/`remaining_quota`；`reset_cycle` 与 `quota_enabled` 来自 `GetCorpQuotaMode`（`quota-tasks.md` A5，第 80、109–112 行） | `src/quota.mjs`（`usage`、`countedWindowOf`） | 一致 | 不动 |
+| `total_quota = -1` 只表示企业未设总额度上限，不等于「不限额」，也不表示有积分。能否调用取决于 `Billing/GetBalance` 的积分余额；本机账号余额 0，真实调用返回 402 `insufficient_quota` | `src/quota.mjs`（`quotaWindowOf` 先判余额） | 不一致（0.1.4 把 `-1` 与 `quota_enabled=false` 判成「不限额」纯文字窗口，藏掉余额 0） | 已改：0.1.5 删除「不限额」，余额优先 |
+| 积分余额取 `Billing/GetBalance`：`credit_balances[]` 中 name 含「积分」项的 `balance`，否则 `balance` 或 `present_balance`，任一为有限数即用（skill 8.3；宿主 0.1.6037+） | `src/quota.mjs`（`creditBalanceOf`、`balanceWindowOf`） | 不一致（0.1.4 只在无总量时兜底） | 已改：余额优先于 `total_quota` 与 `quota_enabled`，输出 `{name:"积分", balance, unit:"积分", balanceText}` |
+| 无余额、`total_quota > 0` 且 `quota_enabled !== false` 时按总量画条；宿主只认真实总量画条；`display` 只在文字窗口生效；`span` 没有真实锚点会永远显示"30 天后重置"（宿主 `internal/provider/quotas.go`、`assets/app.js:14750`） | `src/quota.mjs`（`countedWindowOf`） | 一致 | 画条窗口只给 `name/limit/amount/used/unit`，不给 `span`/`display` |
+| 无余额且无有效总量（`total_quota <= 0`、缺失，或 `quota_enabled=false`）时给 `{name:"积分", unit:"积分", display:"未提供额度数据"}` | `src/quota.mjs`（`quotaWindowOf` 末分支） | 新增 | 已加 |
+| 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs`（`usage`） | 一致 | 不动 |
 | 单位词按渠道原文：`积分` | `src/quota.mjs` 的 `CREDIT_WINDOW_NAME`/`CREDIT_UNIT` | 一致 | 不动 |
 
 ## 4. 登录
@@ -73,7 +75,7 @@
 
 | 项 | 结果 |
 |---|---|
-| `magpie quota --json` | workrally 窗口 `{name:"积分", display:"不限额", text:true, aside:true}`，无 `balance` |
+| `magpie quota --json` | workrally 窗口 `{"name":"积分","balance":0,"unit":"积分","balanceText":"0"}`，无 `display:"不限额"`；宿主在插件窗口上补 `used:0`、`remaining:100`、`spent:0`。`magpie providers` 行显示 `● signed in as baijiu`、`24 of 62 models · fetched just now`，无错误状态 |
 | `plugin-providers.json`（`magpie provider models workrally` 后由宿主重写） | 64 条；8 条聊天模型 `cost` 全为 `null`、`rate` 全为 0、`free` 全为 false（插件不输出价格字段，宿主落默认值；本渠道没有 `inputPricePerM === 0` 的模型）；`variants`：`deepseek-v4.1-flash-official` `["low","high","max"]`，两个 `glm-5.3-*-external` `["max","high","low"]`，其余空；无 `disabled` 字段 |
 | `magpie provider models workrally` | `24 exposed of 62 from workrally`（64 条含 2 个 TTS，宿主不计入 provider 模型数；默认只暴露前 24 条） |
 

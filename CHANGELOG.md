@@ -1,5 +1,26 @@
 # 更新记录
 
+## 0.1.5 — 2026-12-11
+
+修正额度显示：`total_quota=-1` 不再判成「不限额」，余额优先。
+
+改了什么：
+
+- `src/quota.mjs`：删除「不限额」分支与 `unlimitedOf`。`Billing/GetCorpTotalQuota` 的 `total_quota=-1` 只表示企业未设总额度上限，不表示有积分；能否调用取决于 `Billing/GetBalance` 的积分余额。
+- `src/quota.mjs`：按新顺序判定。① `GetBalance` 的 `credit_balances[]` 中 name 含「积分」的 `balance`，否则 `balance` 或 `present_balance`，任一为有限数即给 `{name:"积分", balance, unit:"积分", balanceText}`，不管 `total_quota` 是否为 `-1`、`quota_enabled` 是否为 `false`；② 无余额且 `total_quota>0`、`quota_enabled!==false` 时给总量窗口 `{name, amount, limit, used, unit}`；③ 都没有时给 `{name:"积分", unit:"积分", display:"未提供额度数据"}`；④ 三个接口全失败抛错。
+- `tests/quota.test.mjs`：改为余额优先；新增 `total_quota=-1` 且 balance 0 / 120、千分位、`credit_balances` 优先级、`quota_enabled=false` 且无余额、全缺失、全失败抛错等用例。
+- `tests/properties.test.mjs`：新增「额度窗口恒按余额优先」属性测试 600 例。
+- `scripts/check.mjs`：删除「不限额」断言，新增「余额优先于额度上限」与「未提供额度数据」断言。
+- `docs/reverse/workrally/reconcile.md` §3：改写 `total_quota=-1` 语义与判定顺序。
+- `docs/parity.md`、`README.md`：额度行同步。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 94 项通过
+node scripts/check.mjs .          # 通过 166 · 失败 0
+```
+
 ## 0.1.4 — 2026-12-11
 
 按宿主界面审计修正四类显示问题：不限额度显示为 0、`disabled` 无效、价格单位谎报、推理档位缺失。

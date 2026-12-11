@@ -3,6 +3,7 @@ import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
 import { _internal as modelsInternal } from "../src/models.mjs"
+import { _internal as quotaInternal } from "../src/quota.mjs"
 import { failureFromResponse, errorResponse } from "../src/http.mjs"
 import { chat } from "../src/chat.mjs"
 
@@ -370,5 +371,41 @@ test("每条聊天模型 limit 恒为正，variants 与目录档位一致，价�
 
     const measuredLimit = positiveOf(row.contextLength) > 0 && (modelsInternal.measuredOutputTokens[entry.id] ?? positiveOf(row.maxOutputTokens)) > 0
     if (!measuredLimit) assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag, `case ${index}: 缺限额未标 tag`)
+  }
+})
+
+test("额度窗口恒按余额优先：有余额必给数字，无余额才看总量，全缺给未提供额度数据", () => {
+  const random = makeRandom(0x51a7b1)
+  const totals = [-1, 0, undefined, null, 1, 40, 100, 5000, 120000, "100", "-1", ""]
+  const balanceValues = [undefined, null, "", 0, 0.5, 1, 120, 12345.6, "88", "0", Number.NaN]
+  const quotaEnabledValues = [undefined, true, false, "false"]
+  const usedValues = [undefined, 0, 10, 40]
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const totalQuota = pick(random, totals)
+    const balanceValue = pick(random, balanceValues)
+    const quotaEnabled = pick(random, quotaEnabledValues)
+    const quotaInfo = totalQuota === undefined ? {} : { total_quota: totalQuota, used_amount: pick(random, usedValues) }
+    const modeInfo = quotaEnabled === undefined ? {} : { quota_enabled: quotaEnabled }
+    const expectedBalance = quotaInternal.creditBalanceOf({ credit_balances: [{ name: "积分", balance: balanceValue }] })
+    const window = quotaInternal.quotaWindowOf(quotaInfo, modeInfo, expectedBalance)
+
+    if (expectedBalance !== null) {
+      assert.equal(window.balance, expectedBalance, `case ${index}: 余额未优先`)
+      assert.equal(window.balanceText, expectedBalance.toLocaleString("en-US"), `case ${index}: balanceText 不一致`)
+      assert.equal("display" in window, false, `case ${index}: 有余额时仍给 display`)
+      assert.equal("limit" in window, false, `case ${index}: 有余额时仍给 limit`)
+      assert.equal("span" in window, false, `case ${index}: 不应输出 span`)
+    } else if (Number(totalQuota) > 0 && quotaEnabled !== false) {
+      assert.equal(window.limit, Number(totalQuota), `case ${index}: 总量窗口 limit 不一致`)
+      assert.equal("balance" in window, false, `case ${index}: 总量窗口不应给 balance`)
+      assert.equal("display" in window, false, `case ${index}: 总量窗口不应给 display`)
+      assert.equal("span" in window, false, `case ${index}: 不应输出 span`)
+      if (window.amount !== undefined) assert.ok(Number.isFinite(window.amount), `case ${index}: amount 非有限数`)
+      if (window.used !== undefined) assert.ok(window.used >= 0, `case ${index}: used 为负`)
+    } else {
+      assert.equal(window.display, quotaInternal.missingDisplay, `case ${index}: 缺数据未给文字窗口`)
+      assert.equal("balance" in window, false, `case ${index}: 文字窗口不应给 balance`)
+      assert.equal("limit" in window, false, `case ${index}: 文字窗口不应给 limit`)
+    }
   }
 })

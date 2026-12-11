@@ -15,7 +15,7 @@
 | 图像/视频模型与聊天列表 | 客户端按能力分组，图像/视频不进聊天下拉 | 宿主把图像/视频模型也算进聊天模型列表（宿主 #2792）；插件照目录列出，分组由宿主决定 | 宿主限制 |
 | 音色克隆与音乐生成 | 任务目录另含能力 14（音色克隆、苏宝音乐）4 条与 15（音乐生成）2 条 | 不列出。`/v1/audio/speech` 只接文字转语音，宿主 `capabilities.output` 没有音色克隆与音乐生成类型，无法表示（`src/models.mjs`） | 宿主限制 |
 | 视频模型名称 | 客户端供应商编辑器显示模型名 | 条目带 `name`，但宿主供应商编辑器只显示 id；宿主没有视频名称表（filmNames），属宿主限制 | 宿主限制 |
-| 额度 | `total_quota`、`used_amount`、`reset_cycle`、`quota_enabled`（`quota-tasks.md` A5） | 有总量给 `limit`/`amount`/`used`，不写 `span`/`display`；`total_quota<0` 或 `quota_enabled=false` 给文字窗口「不限额」，不给 `balance`；只有余额且总量未知时才用 `balance`+`balanceText`（`src/quota.mjs`） | 已对齐 |
+| 额度 | `total_quota`、`used_amount`、`reset_cycle`、`quota_enabled`（`quota-tasks.md` A5） | 有积分余额时给 `balance`/`balanceText`，余额优先于 `total_quota` 与 `quota_enabled`；无余额且 `total_quota>0`、`quota_enabled!==false` 时给 `limit`/`amount`/`used`，不写 `span`/`display`；都没有时给「未提供额度数据」（`src/quota.mjs`） | 已对齐 |
 | 错误与重试 | 401 信封 `code:"401"`、403 `code:"403"`、429 限流（`chat-protocol.md` §1） | 200 信封 401 映射 401 expired；402 映射 kept；不设插件重试（`src/http.mjs`） | 已对齐 |
 | 会话管理 | 新建、改名、关闭、置顶在客户端 | 插件不实现 | 宿主限制 |
 | 未用到的网关方法 | embedding、rerank、agent/stream、memory、skillhub、zenvfx（`endpoints.json`） | 只实现 llmproxy 聊天；其它路径 400，白名单只放行 `/api/llmproxy/`、`/zenstudio/api/`、`/zenvfx/api/`（`index.mjs`） | 不适用 |
@@ -27,7 +27,7 @@
 | 视频通道 | 已对齐：`POST /v1/videos` 返回 id；参考图→`reference_to_video`+304，首尾帧→`image_to_video`+303，其余→`image_to_video`+302；`GET /v1/videos/{id}` 查状态，`GET /v1/videos/{id}/content` 取字节；宿主不轮询（`host-video.md` §3、§6） | `src/tasks.mjs` |
 | 音频通道 | 已对齐：`POST /v1/audio/speech` 走 `text_to_audio`，2 个 TTS 可用；能力 14/15 不列出（`task-models.md` §3.3） | `src/tasks.mjs` 的 `speech`；`src/models.mjs` |
 | 聊天价格与档位 | 已对齐：价格不映射（目录单价是积分，宿主 `cost` 是美元/百万 token，单位不同），`variants` 来自 `desktopModels`；宿主选中档位写入 `reasoning_effort`（未实测，账号 402） | `src/models.mjs`、`src/chat.mjs`；`reconcile.md` §1–§2 |
-| 不限额度 | 已对齐：`total_quota<0` 或 `quota_enabled=false` 显示「不限额」，不给 `balance`，账号不再被宿主按已用 100% 跳过 | `src/quota.mjs`；`reconcile.md` §3 |
+| 额度上限与余额 | 已对齐：`total_quota=-1` 只表示企业未设额度上限，展示以 `Billing/GetBalance` 余额为准；余额 0 如实显示 0，不再显示「不限额」 | `src/quota.mjs`；`reconcile.md` §3 |
 
 ## 性能基线
 
