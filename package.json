@@ -1,6 +1,6 @@
 {
   "name": "magpie-workrally",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Magpie provider for WorkRally over pure HTTP: browser sign-in, cookie import, chat, tasks and credit usage.",
   "type": "module",
   "main": "./index.mjs",
@@ -37,12 +37,11 @@
         "clientVersion": "0.9.27",
         "subscription": {
           "hasSubscription": false,
-          "billing": "credits",
+          "billing": "积分",
           "source": "/zenstudio/api/trpc/Billing/GetBalance"
         },
         "systemPrompt": {
-          "firstLine": "",
-          "source": "用户可改（PERSONA.md/identity.json/设置页），不设置首行"
+          "source": "用户可改，未设置；%USERPROFILE%\\.workrally\\agents\\personal\\PERSONA.md"
         }
       }
     }

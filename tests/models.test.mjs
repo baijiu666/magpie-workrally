@@ -70,7 +70,7 @@ test("目录总数 67，图像 24，视频 30，TTS 2，嵌入 3，不含音色�
   }
 })
 
-test("可读 id 直接当名称，非免费聊天模型带积分计费 tag；不可读 id 无名称时才带未命名 tag", async () => {
+test("可读 id 直接当名称，非免费聊天模型带倍率；不可读 id 无名称时才带未命名 tag", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = Object.values(await listModels({ auth: AUTH }))
   for (const model of models) assert.ok(model.name.trim().length > 0, `${model.id} 名称为空`)
@@ -79,22 +79,26 @@ test("可读 id 直接当名称，非免费聊天模型带积分计费 tag；不
   for (const model of chatModels) {
     if (model.free === true) {
       assert.equal("tag" in model, false, `${model.id} 是免费模型，不应带 tag`)
+      assert.equal("rate" in model, false, `${model.id} 是免费模型，不应带 rate`)
       continue
     }
     if (modelsInternal.isOpaqueId(model.id) && model.name === model.id) {
       assert.equal(model.tag, modelsInternal.unnamedTag, `${model.id} 不可读 id 无名称时应带未命名 tag`)
       continue
     }
-    assert.equal(model.tag, modelsInternal.billingTag, `${model.id} 是非免费聊天模型，应带积分计费 tag`)
+    assert.equal(typeof model.rate, "number", `${model.id} 非免费聊天模型应有 rate`)
+    assert.equal("tag" in model, false, `${model.id} 有倍率时不应带 tag`)
   }
   const miniMax = models.find((model) => model.id === "MiniMax-M4")
   assert.equal(miniMax.name, "MiniMax-M4")
-  assert.equal(miniMax.tag, modelsInternal.billingTag)
+  assert.equal(miniMax.rate, 0.08)
+  assert.equal("tag" in miniMax, false)
   assert.deepEqual(models.filter((model) => model.tag === "未命名").map((model) => model.id), [])
 
   const opaque = modelsInternal.chatModelEntry({ id: "kqu2ixwuz3", contextLength: 1000, maxOutputTokens: 100 })
   assert.equal(opaque.name, "kqu2ixwuz3")
   assert.equal(opaque.tag, "未命名")
+  assert.equal("rate" in opaque, false)
 
   const readable = modelsInternal.chatModelEntry({
     id: "Seedream-5.5",
@@ -103,11 +107,13 @@ test("可读 id 直接当名称，非免费聊天模型带积分计费 tag；不
     maxOutputTokens: 100,
   })
   assert.equal(readable.name, "Seedream-5.5")
-  assert.equal(readable.tag, modelsInternal.billingTag)
+  assert.equal("tag" in readable, false)
+  assert.equal("rate" in readable, false)
 
   const readableWithBonus = modelsInternal.chatModelEntry({ id: "贝宝-3", contextLength: 1000, maxOutputTokens: 100 })
   assert.equal(readableWithBonus.name, "贝宝-3")
-  assert.equal(readableWithBonus.tag, modelsInternal.billingTag)
+  assert.equal("tag" in readableWithBonus, false)
+  assert.equal("rate" in readableWithBonus, false)
 })
 
 test("图像模型 output.image 为 true 且不带 limit", async () => {
@@ -161,14 +167,20 @@ test("doubao 输出上限取实测 33115", async () => {
   assert.equal(models["doubao-seed-2-0-lite-260428"].limit.output, 33115)
 })
 
-test("聊天模型不输出 cost 与 rate；非零输入价也不带价格字段；免费模型只带 free", async () => {
+test("聊天模型按 inputPricePerM 输出倍率，不输出 cost；免费模型只带 free", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = await listModels({ auth: AUTH })
-  const chatModels = ["hy4-flash", "hy4", "deepseek-v4.1-flash-official", "MiniMax-M4"].map((id) => models[id])
-  for (const model of chatModels) {
-    assert.equal("cost" in model, false, `${model.id} 不应有 cost`)
-    assert.equal("rate" in model, false, `${model.id} 不应有 rate`)
-    assert.equal("free" in model, false, `${model.id} 不应有 free`)
+  const expectedRates = {
+    "hy4-flash": 0.01,
+    hy4: 0.05,
+    "deepseek-v4.1-flash-official": 0.03,
+    "MiniMax-M4": 0.08,
+  }
+  for (const [id, rate] of Object.entries(expectedRates)) {
+    const model = models[id]
+    assert.equal("cost" in model, false, `${id} 不应有 cost`)
+    assert.equal(model.rate, rate, `${id} 倍率应为 ${rate}`)
+    assert.equal("free" in model, false, `${id} 不应有 free`)
   }
 
   const priced = modelsInternal.chatModelEntry({
@@ -179,14 +191,29 @@ test("聊天模型不输出 cost 与 rate；非零输入价也不带价格字段
     outputPricePerM: 9,
   })
   assert.equal("cost" in priced, false, "非零输入价不得出现 cost")
-  assert.equal("rate" in priced, false, "非零输入价不得出现 rate")
+  assert.equal(priced.rate, 0.04, "2.5 积分/百万输入 token 应显示 0.04 倍")
   assert.equal("free" in priced, false, "非零输入价不得出现 free")
+  assert.equal("tag" in priced, false, "有倍率的聊天模型不写 tag")
+
+  for (const [inputPricePerM, expectedRate] of [
+    [2, 0.03],
+    [0.8, 0.01],
+    [5, 0.08],
+  ]) {
+    const entry = modelsInternal.chatModelEntry({ id: `rate-${inputPricePerM}`, contextLength: 8000, maxOutputTokens: 1000, inputPricePerM })
+    assert.equal(entry.rate, expectedRate, `${inputPricePerM} 积分/百万输入 token 应显示 ${expectedRate} 倍`)
+  }
 
   const freeModel = modelsInternal.chatModelEntry({ id: "free-chat-model", contextLength: 8000, maxOutputTokens: 1000, inputPricePerM: 0 })
   assert.equal(freeModel.free, true)
   assert.equal("tag" in freeModel, false, "免费模型不写 tag")
   assert.equal("cost" in freeModel, false)
   assert.equal("rate" in freeModel, false)
+
+  const freeUnmeasured = modelsInternal.chatModelEntry({ id: "free-unmeasured-model", inputPricePerM: 0 })
+  assert.equal(freeUnmeasured.free, true)
+  assert.equal("tag" in freeUnmeasured, false, "免费模型即使缺限额也不写 tag")
+  assert.equal("rate" in freeUnmeasured, false)
 })
 
 test("推理档位取目录 reasoning_effort.options，reasoning 只在与档位一致时为 true", async () => {
@@ -252,7 +279,11 @@ test("聊天模型缺限额时给保守值并标限额未实测，不再产出 d
 
   const measured = modelsInternal.chatModelEntry({ id: "hy4", contextLength: 1000, maxOutputTokens: 100 })
   assert.deepEqual(measured.limit, { context: 1000, output: 64000 })
-  assert.equal(measured.tag, modelsInternal.billingTag)
+  assert.equal("tag" in measured, false)
+
+  const measuredPriced = modelsInternal.chatModelEntry({ id: "hy4", contextLength: 1000, maxOutputTokens: 100, inputPricePerM: 3 })
+  assert.equal(measuredPriced.rate, 0.05)
+  assert.equal("tag" in measuredPriced, false)
 })
 
 test("任务目录失败时回退 11 条（8 聊天 + 3 嵌入）并标注原因", async () => {

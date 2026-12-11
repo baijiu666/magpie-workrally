@@ -27,7 +27,7 @@
 | `reasoning_effort` 白名单 `minimal/low/medium/high/xhigh/max`，去重（`models.md` §1.4） | `src/models.mjs:89`（`reasoningEffortsOf`） | 一致 | 无合法档位时给 `reasoning: false` |
 | 显示名取 `web_show_name`、`name`、`en_name`、描述；超长名称不截断（skill 4.4 第 5 条） | `src/models.mjs:65`（`modelNameOf`） | 不一致（0.1.5 用 `firstSentence` 在 `。！？!?` 与换行处截断） | 已改：描述整段保留；可读 id 直接当名称；不可读 id 无名称才加 `tag: "未命名"` |
 | 聊天模型缺 `contextLength`/`maxOutputTokens` 时宿主没有 `disabled` 字段 | `src/models.mjs:102`（`chatModelEntry`）、`src/models.mjs:128-131`（保守值与 tag） | 一致 | 保守值 `32000/4096` + `tag: "限额未实测"` |
-| 非免费聊天模型要用 `tag` 提醒计费（skill 4.4 第 12 条） | `src/models.mjs:127-131` | 新增（0.1.6 没有计费 tag） | 已改：`free: true` 不带 tag；未命名 / 限额未实测 优先；其余非免费聊天模型写 `tag: "积分计费"` |
+| 聊天模型计费展示（skill 4.4 第 12 条） | `src/models.mjs:127-131` | 用 `rate` 显示倍率 | 已改：`rate = max(inputPricePerM / 66.66, 0.01)`，与客户端一致；`free: true` 不给 `rate`；`tag` 只剩 `未命名` 与 `限额未实测` |
 | `capabilities.attachment` 没有逆向依据（skill 4.4 第 17 条） | `src/models.mjs:119-124`（聊天）、`src/models.mjs:150-154`（嵌入）、`src/models.mjs:168-175`（音频）、`src/models.mjs:192-211`（图像/视频） | 不一致（0.1.6 全类型写 `attachment: false`） | 已改：删除该字段；宿主未声明即不在能力里 |
 | 输出上限与视觉能力按实测（`acceptance.md` 第 8 行） | `src/models.mjs:22`（`MEASURED_OUTPUT_TOKENS`）、`src/models.mjs:33`（`MEASURED_VISION`） | 一致 | 不动 |
 | 目录总数：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入 = 67（`task-models.md` §3.1–§3.3、`models.md` §2.2） | `src/models.mjs:260`（`listModels`） | 不一致（0.1.5 缺嵌入 3 条，总数 64） | 已改：`listModels` 恒并入 3 条嵌入；任务目录失败时回退 11 条 |
@@ -36,7 +36,7 @@
 | `bge-large-zh` 上游返回 `object:"embedding"`、`model:"default"`、1024 维（实测） | `src/retrieval.mjs:49`（`embeddingModelOf`） | 新增 | 已实现：`object` 归一为 `list`，`model` 反映上游原文 |
 | rerank 通道 `POST ${server}/api/embeddingproxy/rerank`，body `{query, documents}`，无 `model` 参数（`models.md` §4） | `src/retrieval.mjs:100`（`rerank`）、`index.mjs:72` | 不一致（0.1.5 未实现） | 已改：宿主 `/v1/rerank` 转上游；不作为模型条目；`docs/parity.md` 写「宿主支持 /v1/rerank，上游按通道调用，无模型 id」 |
 | rerank 响应 `{results:[{index, relevance_score}]}`（skill 1.6） | `src/retrieval.mjs:84`（`rerankRowsOf`）、`src/retrieval.mjs:91`（`rerankResultOf`） | 新增 | 已实现；成功响应未实测（见 §6） |
-| 任务目录能力 1/2、4/5/6/16/19/101、12/106；能力 14/15 不列出（宿主无对应输出类型，`task-models.md` §3.3） | `src/config.mjs:1-14`（`CAPABILITIES`）、`src/models.mjs:178`（`taskModelEntry`） | 不一致（0.1.5 在 `models.mjs`、`tasks.mjs`、测试与 check 各写一份能力码） | 已改：能力码与端点路径只在 `src/config.mjs`；`models.mjs`、`tasks.mjs`、`tests`、`scripts/check.mjs` 全部从它读取 |
+| 任务目录能力 1/2、4/5/6/16/19/101、12/106；能力 14/15 不列出（宿主无对应输出类型，`task-models.md` §3.3） | `src/config.mjs:1-14`（`CAPABILITIES`）、`src/models.mjs:178`（`taskModelEntry`）、`src/tasks.mjs:480`、`src/tasks.mjs:568` | 不一致（0.1.5 在 `models.mjs`、`tasks.mjs`、测试与 check 各写一份能力码） | 已改：能力码与端点路径只在 `src/config.mjs`；`models.mjs`、`tasks.mjs`（生图取 `CAPABILITIES.image`、视频取 `CAPABILITIES.video`，查询结果只用于按模型 id 查分辨率）、`tests`、`scripts/check.mjs` 全部从它读取 |
 
 ## 3. 额度
 
@@ -45,12 +45,12 @@
 | 主源：`Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5，第 79–83、109–113 行） | `src/quota.mjs:95`（`usage`）、`src/quota.mjs:96-100`（三个接口） | 新增 | 已写：三者不并联成同单位窗口；余额优先，总量只在无余额时判定 |
 | 8.0 归一：剥货币符号、千分位与空白后 `Number()`；`K`/`M` 默认 1024；失败按缺失 | `src/quota.mjs:17`（`normalizeAmount`） | 不一致（0.1.5 直接 `Number()`，`"$12.40"`、`"1.2k"` 都判缺失） | 已改：字符串归一后再比较；非有限数按缺失 |
 | 8.2 第 1 行：有余额 → 余额窗口 `{name, balance, unit}`，渠道有显示文本时并给 `balanceText` | `src/quota.mjs:73`（`quotaWindowsOf`）、`src/quota.mjs:53`（`balanceWindowOf`）、`src/quota.mjs:39`（`balanceTextOf`） | 不一致（0.1.5 用 `toLocaleString` 伪造 `balanceText`） | 已改：`balanceText` 只取渠道原文（`credit_balances[].display` / `display` / `balance_text`），没有就不给 |
-| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:63`（`barWindowOf`）、`src/quota.mjs:85-88` | 不一致（0.1.5 只有 `limit` 时也出窗口） | 已改：只有 `limit` 时不出条；`used` 由 `amount/limit` 算，负值取 0 |
-| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:89-91` | 不一致（0.1.5 落到「未提供额度数据」） | 已改 |
-| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:89-91` | 新增 | 已加 |
-| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:92` | 不一致（0.1.5 落「未提供额度数据」） | 已改；本条即 reconcile 记录 |
-| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:81-83` | 一致 | 不动 |
-| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:80-88` | 不一致（0.1.5 给文字窗口） | 已改 |
+| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:63`（`barWindowOf`）、`src/quota.mjs:78-88` | 不一致（0.1.5 只有 `limit` 时也出窗口） | 已改：`amount` 缺省取 `limit - remaining_quota`（`src/quota.mjs:78-80`），剩余大于总量取 0（skill 8.4 第 13 条）；两者都缺时不出条；`used` 由 `amount/limit` 算，负值取 0 |
+| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:90-92` | 不一致（0.1.5 落到「未提供额度数据」） | 已改 |
+| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:90-92` | 新增 | 已加 |
+| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:93` | 不一致（0.1.5 落「未提供额度数据」） | 已改；本条即 reconcile 记录 |
+| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:82-84` | 一致 | 不动 |
+| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:81-88` | 不一致（0.1.5 给文字窗口） | 已改 |
 | `quota_enabled=false` 时把 `limit` 按缺失处理后再判定（skill 8.2 第 2 段） | `src/quota.mjs:80`（`activeLimit`） | 新增 | 已加 |
 | 画条窗口不写 `span`/`display`；宿主没有真实重置锚点 | `src/quota.mjs:63-71` | 一致 | 不动 |
 | 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs:101-103` | 一致 | 不动 |
@@ -102,8 +102,8 @@
 - rerank 成功响应未实测：上游 `venus.skill-reranker` 连接被拒。
 - 嵌入模型 `limit.output` 写 1：嵌入没有生成 token 上限，该值只满足宿主字段必填；`limit.context` 取模型公开规格（ada-002 8191、3-small 8191、bge-large-zh 512），未实测。
 - `-external` 模型带档位是刻意保留的原生差异。
-- 聊天模型不输出 `cost`/`rate`：目录积分单价与宿主美元单价单位不同。
-- 计费 tag 只有一个槽位：`未命名` 与 `限额未实测` 优先于 `积分计费`；本机目录 8 条聊天模型都有名称且限额齐全，全部显示 `积分计费`。
+- 聊天模型输出 `rate = max(inputPricePerM / 66.66, 0.01)`，与客户端显示公式一致（`main-Cn3QhKuG.js:5272:57855`、`:57873`）；不输出 `cost`（宿主按美元/百万 token 渲染，单位不同）。
+- 计费展示：聊天模型用 `rate`（`inputPricePerM / 66.66`，保留两位），`free` 模型不给 `rate`；`tag` 只剩 `未命名` 与 `限额未实测`。
 
 ## 7. 插件级真实调用（0.1.6，未落宿主）
 
@@ -120,3 +120,84 @@
 | `listModels()` | 67 条：8 聊天 + 24 图像 + 30 视频 + 2 音频 + 3 嵌入，无回退标记 |
 
 宿主侧（`magpie provider models workrally`、`plugin-providers.json`、`magpie quota`）需在合并后复跑；0.1.5 的宿主核对保留在 `CHANGELOG.md` 0.1.5。
+
+## 8. 清单元数据
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| `systemPrompt` | 用户可改，不设置首行。清单只写 `source`，`firstLine` 死键已删除 | 人设文件 `%USERPROFILE%\.workrally\agents\personal\PERSONA.md`（`structure.md:106`、`chat-protocol.md:146`）；设置页人设编辑框与 `savePersona`（`chat-protocol.md:157`）；断言 `tests/manifest.test.mjs` |
+| `subscription.billing` | `积分`。渠道只有积分余额与可选额度管控，没有 plan、到期、续费 | `credit_balances[].name` 含「积分」，`GetBalance` 返回 `balance`（`quota-tasks.md` A5、A6）；单位词同 `src/quota.mjs:3-4` |
+| `subscription.hasSubscription` | `false` | `quota-tasks.md` A6：客户端不解析会员等级、到期、续费 |
+
+## 9. 排除清单
+
+| 排除项 | 数量 | 依据 |
+|---|---|---|
+| 能力 14（REFERENCETOAUDIO，音色克隆、苏宝音乐）与 15（TEXTTOMUSIC，音乐生成） | 6（`nt9j5tt6jl`、`2wty8lhla4`、`qzqubc4q6c`、`vr03vp8kpk`、`gz53r6xcxu`、`jtj5xffx6s`） | 宿主输出类型只有 `text`/`image`/`video`/`audio`/`embeddings`/`rerank`；`/v1/audio/speech` 只接 `{model,input,voice}`，这两类不是该形状（`task-models.md` §3.3、`captures/capabilities.tsv`） |
+| rerank 无模型 id | 不可枚举 | 上游单端点 `POST /api/embeddingproxy/rerank`，body 只有 `{query, documents}`，没有 `model` 参数（`models.md` §4、`src/retrieval.mjs:100`）；宿主 `/v1/rerank` 直接转发，目录里没有条目可列 |
+| 媒体模型无 `limit` | 54（24 图像 + 30 视频；TTS 2 条按 4.4 第 18 条同样省略） | 宿主对媒体模型不读 `limit`：本机 0.1.6184 落库 `plugin-providers.json` 中 56 条媒体条目为 `context:0`、`output:0`，按 `outputs` 路由到 images/videos/speech 端点，未报错。位置 `src/models.mjs:178`（`taskModelEntry`）、`src/models.mjs:163`（`audioModelEntry`）；`provider.models` 仍计 67 条 |
+
+## 10. 沙箱冒烟（0.1.7，未落宿主）
+
+命令（`sb=$(mktemp -d)`，`HOME=$sb`、`XDG_CONFIG_HOME=$sb/.config`、`XDG_CACHE_HOME=$sb/.cache`、`MAGPIE_ADDR=127.0.0.1:3499`；`m` 与 `magpie` 等价，本机 Git Bash 只提供 `magpie`）：
+
+```bash
+magpie plugin add "D:\AI\magpie\magpie-workrally" </dev/null
+magpie plugin list --json
+magpie plugin login workrally </dev/null
+magpie quota
+```
+
+输出原文（2026-12-11 20:43）：
+
+```
+=== 1. plugin add ===
+✓ added D:\AI\magpie\magpie-workrally
+2026/12/11 20:43:26 plugin: host starts with no proxy NODE_EXTRA_CA_CERTS=...\system-ca-37a271c323ad.pem NODE_USE_SYSTEM_CA=1
+D:\AI\magpie\magpie-workrally  on
+exit=0
+=== 2. plugin list --json ===
+{ "loaded": [ { "spec": "D:\AI\magpie\magpie-workrally",
+    "provides": ["workrally"],
+    "files": [ "D:\...\index.mjs", "D:\...\src\browser-runtime.mjs", "D:\...\src\chat.mjs",
+               "D:\...\src\config.mjs", "D:\...\src\export-accounts.mjs", "D:\...\src\http.mjs",
+               "D:\...\src\login.mjs", "D:\...\src\manifest.mjs", "D:\...\src\models.mjs",
+               "D:\...\src\quota.mjs", "D:\...\src\retrieval.mjs", "D:\...\src\tasks.mjs" ] } ],
+  "middleware": {}, "plugins": [ { "spec": "D:\AI\magpie\magpie-workrally" } ], "providers": [] }
+exit=0
+=== 3. plugin login workrally (EOF) ===
+2026/12/11 20:43:31 plugin [error]: D:\AI\magpie\magpie-workrally: provider.models: 所有账号已退出登录，请重新登录
+How do you sign in to WorkRally?
+  1. 浏览器登录
+  2. 从本机导入
+> magpie: EOF
+exit=1
+=== 4. quota ===
+nothing to tell · a signed-in subscription, a coding plan or a key whose vendor tells its balance shows up here
+exit=0
+```
+
+输出摘要：
+
+| 命令 | 结果 | 说明 |
+|---|---|---|
+| `plugin add` | exit 0，列出 spec | 沙箱登记成功；沙箱内需 `MAGPIE_BUN=<本机缓存 bun>`，否则插件宿主下载 Bun 1.4.2 失败（`Bun runtime not ready: downloading Bun 1.4.2`，exit 1） |
+| `plugin list --json` | exit 0，12 个文件、`provides:["workrally"]`、`providers:[]` | 未登录，`providers` 为空 |
+| `plugin login workrally` | exit 1（EOF） | 到方法选择即停，两种登录方式都在 |
+| `quota` | exit 0，`nothing to tell` | 沙箱无账号 |
+
+账号层受限原因：
+
+- Cookie 被客户端独占：WorkRally 运行期间 Chromium 独占 `%APPDATA%\WorkRally\Network\Cookies`，四种只读方式都打不开（`login.md` §12），沙箱导入取不到 cookie。
+- 额度 402：本机真实账号积分余额 0，聊天与任务调用返回 HTTP 402 `insufficient_quota`（`captures/402-insufficient-quota.json`），沙箱即使登录也拿不到成功样本。
+- 未登录时 `provider.models` 抛固定文案「所有账号已退出登录，请重新登录」（skill 6.6 第 4 条），所以 `plugin list` 的 `providers` 为空。
+
+真实宿主替代证据（本机 0.1.6184，已登录 `baijiu`）：
+
+| 命令 | 输出 |
+|---|---|
+| `magpie plugin list` | `D:\AI\magpie\magpie-workrally  on` / `workrally (WorkRally, 67 models)  signed in as baijiu` |
+| `magpie quota --json`（workrally 项） | `{"provider":"workrally","name":"WorkRally","kind":"subscription","user":"baijiu","windows":[{"name":"积分","used":0,"remaining":100,"unit":"积分","balance":0,...}],...}` |
+| `magpie models \| grep -c "workrally/"` | `24` |
+
+结论：插件在宿主里加载、登录、列 67 条模型、出额度窗口；沙箱只验证了加载与方法选择，聊天与额度成功样本仍缺（402）。

@@ -238,8 +238,7 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
       if ("tag" in entry) {
         assert.ok(
           entry.tag === modelsInternal.unnamedTag ||
-            entry.tag === modelsInternal.unmeasuredLimitTag ||
-            entry.tag === modelsInternal.billingTag,
+            entry.tag === modelsInternal.unmeasuredLimitTag,
           `case ${index}: ${entry.id} 出现未知 tag：${entry.tag}`,
         )
         if (entry.tag === modelsInternal.unnamedTag) {
@@ -251,7 +250,7 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
   }
 })
 
-test("名称永远非空：不可读 id 无候选时带未命名 tag，其余非免费聊天模型带积分计费 tag", () => {
+test("名称永远非空：不可读 id 无候选时带未命名 tag，其余聊天模型不带 tag", () => {
   const random = makeRandom(24680)
   const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789-_."
   const HEX_ALPHABET = "0123456789abcdefABCDEF"
@@ -290,7 +289,7 @@ test("名称永远非空：不可读 id 无候选时带未命名 tag，其余非
     const entry = modelsInternal.chatModelEntry(row)
     const unnamed = modelsInternal.isOpaqueId(id) && entry.name === id
     assert.ok(entry.name.trim().length > 0, `case ${index}: 名称为空`)
-    assert.equal(entry.tag, unnamed ? modelsInternal.unnamedTag : modelsInternal.billingTag, `case ${index}: ${id} 的 tag 与判据不一致（名称 ${entry.name}）`)
+    assert.equal(entry.tag, unnamed ? modelsInternal.unnamedTag : undefined, `case ${index}: ${id} 的 tag 与判据不一致（名称 ${entry.name}）`)
   }
 })
 
@@ -318,7 +317,7 @@ test("模型映射的键恒等于条目真实 id，且不出现数组下标键",
   }
 })
 
-test("每条聊天模型 limit 恒为正，variants 与目录档位一致，价格不落 cost/rate", () => {
+test("每条聊天模型 limit 恒为正，variants 与目录档位一致，倍率按 inputPricePerM 计算", () => {
   const random = makeRandom(515151)
   const PRICES = [undefined, null, "", 0, 0.01, 0.5, 2, 8, -1, "3", "abc", Number.NaN]
   const CONTEXTS = [undefined, null, 0, -1, 1000, 256000, 1000000, "128000"]
@@ -355,14 +354,20 @@ test("每条聊天模型 limit 恒为正，variants 与目录档位一致，价�
       inputPricePerM: pick(random, PRICES),
     }
     const entry = modelsInternal.chatModelEntry(row)
-    assert.equal("rate" in entry, false, `case ${index}: 仍输出 rate`)
     assert.equal("disabled" in entry, false, `case ${index}: 仍输出 disabled`)
     assert.ok(entry.limit.context > 0 && entry.limit.output > 0, `case ${index}: limit 非正`)
 
     const price = priceOf(row.inputPricePerM)
     assert.equal("free" in entry, price === 0, `case ${index}: free 与价格不一致`)
     assert.equal("cost" in entry, false, `case ${index}: 不应输出 cost`)
-    assert.equal("rate" in entry, false, `case ${index}: 不应输出 rate`)
+    if (price !== null && price > 0) {
+      const expectedRate = Number(Math.max(price / modelsInternal.creditRateDivisor, modelsInternal.minCreditRate).toFixed(2))
+      assert.equal(entry.rate, expectedRate, `case ${index}: 倍率与公式不一致（价格 ${price}）`)
+      assert.ok(entry.rate >= modelsInternal.minCreditRate && entry.rate <= 10, `case ${index}: 倍率越界 ${entry.rate}`)
+      assert.equal(entry.rate, Number(entry.rate.toFixed(2)), `case ${index}: 倍率超过两位小数`)
+    } else {
+      assert.equal("rate" in entry, false, `case ${index}: 无正价格不应输出 rate`)
+    }
 
     const efforts = modelsInternal.reasoningEffortsOf(row)
     assert.deepEqual(Object.keys(entry.variants ?? {}), efforts, `case ${index}: variants 与目录档位不一致`)
@@ -372,12 +377,12 @@ test("每条聊天模型 limit 恒为正，variants 与目录档位一致，价�
     }
 
     const measuredLimit = positiveOf(row.contextLength) > 0 && (modelsInternal.measuredOutputTokens[entry.id] ?? positiveOf(row.maxOutputTokens)) > 0
-    if (!measuredLimit) {
-      assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag, `case ${index}: 缺限额未标 tag`)
-    } else if ("free" in entry) {
+    if (entry.free === true) {
       assert.equal("tag" in entry, false, `case ${index}: 免费模型不应带 tag`)
+    } else if (!measuredLimit) {
+      assert.equal(entry.tag, modelsInternal.unmeasuredLimitTag, `case ${index}: 缺限额未标 tag`)
     } else {
-      assert.equal(entry.tag, modelsInternal.billingTag, `case ${index}: 非免费模型未标积分计费`)
+      assert.equal("tag" in entry, false, `case ${index}: 有倍率或缺价格时不应带 tag`)
     }
   }
 })
@@ -428,6 +433,7 @@ test("额度窗口七行判定：至多一个窗口，余额与总量互斥，�
       if (hasLimit) {
         assert.ok(window.limit > 0, `case ${index}: 画条窗口 limit 非正`)
         assert.ok(Number.isFinite(window.amount), `case ${index}: 画条窗口缺 amount`)
+        assert.ok(window.amount >= 0, `case ${index}: 画条窗口 amount 为负`)
         assert.ok(window.used >= 0, `case ${index}: used 为负`)
       }
       if (hasDisplay) assert.ok(displays.has(window.display), `case ${index}: 未知 display ${window.display}`)

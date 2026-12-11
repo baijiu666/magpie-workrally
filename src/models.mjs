@@ -5,7 +5,8 @@ import { RallyError, failureFromResponse, request, trpc } from "./http.mjs"
 const OPENAI_COMPATIBLE = "@ai-sdk/openai-compatible"
 const UNNAMED_TAG = "未命名"
 const UNMEASURED_LIMIT_TAG = "限额未实测"
-const BILLING_TAG = "积分计费"
+const CREDIT_RATE_DIVISOR = 66.66
+const MIN_CREDIT_RATE = 0.01
 const CONSERVATIVE_LIMIT = Object.freeze({ context: 32000, output: 4096 })
 const REASONING_EFFORTS = Object.freeze(["minimal", "low", "medium", "high", "xhigh", "max"])
 const TASK_MODEL_SERVICE = "TaskTrafficOrchestrator"
@@ -80,10 +81,13 @@ function modelNameOf(row, id) {
   return isOpaqueId(id) ? { name: id, tag: UNNAMED_TAG } : { name: id }
 }
 
-function freeMarkOf(row) {
+function priceMarkOf(row) {
   const inputPrice = row?.inputPricePerM
   if (inputPrice === null || inputPrice === undefined || inputPrice === "") return {}
-  return Number(inputPrice) === 0 ? { free: true } : {}
+  const price = Number(inputPrice)
+  if (!Number.isFinite(price) || price < 0) return {}
+  if (price === 0) return { free: true }
+  return { rate: Number(Math.max(price / CREDIT_RATE_DIVISOR, MIN_CREDIT_RATE).toFixed(2)) }
 }
 
 function reasoningEffortsOf(row) {
@@ -106,7 +110,7 @@ function chatModelEntry(row) {
   const listedOutput = MEASURED_OUTPUT_TOKENS[id] ?? positiveInteger(row?.maxOutputTokens)
   const vision = MEASURED_VISION[id] ?? toBooleanFlag(row?.supportsImages)
   const { name, tag } = modelNameOf(row, id)
-  const freeMark = freeMarkOf(row)
+  const priceMark = priceMarkOf(row)
   const efforts = reasoningEffortsOf(row)
   const entry = {
     id,
@@ -122,13 +126,14 @@ function chatModelEntry(row) {
       input: { text: true, image: vision },
       output: { text: true },
     },
-    ...freeMark,
+    ...priceMark,
   }
   if (efforts.length > 0) entry.variants = Object.fromEntries(efforts.map((effort) => [effort, {}]))
-  const unmeasuredLimit = !listedContext || !listedOutput
-  const billingTag = freeMark.free ? "" : BILLING_TAG
-  const effectiveTag = tag ?? (unmeasuredLimit ? UNMEASURED_LIMIT_TAG : billingTag)
-  if (effectiveTag) entry.tag = effectiveTag
+  if (!priceMark.free) {
+    const unmeasuredLimit = !listedContext || !listedOutput
+    const effectiveTag = tag ?? (unmeasuredLimit ? UNMEASURED_LIMIT_TAG : undefined)
+    if (effectiveTag) entry.tag = effectiveTag
+  }
   return entry
 }
 
@@ -289,7 +294,8 @@ export const _internal = {
   conservativeLimit: CONSERVATIVE_LIMIT,
   unnamedTag: UNNAMED_TAG,
   unmeasuredLimitTag: UNMEASURED_LIMIT_TAG,
-  billingTag: BILLING_TAG,
+  creditRateDivisor: CREDIT_RATE_DIVISOR,
+  minCreditRate: MIN_CREDIT_RATE,
   measuredOutputTokens: MEASURED_OUTPUT_TOKENS,
   measuredVision: MEASURED_VISION,
 }

@@ -321,7 +321,15 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
     expect(chatBuilt.length === 8, "运行时聊天模型 8 条", `实际 ${chatBuilt.length}`)
     expect(chatBuilt.every((entry) => entry.limit?.context > 0 && entry.limit?.output > 0), "聊天模型 limit 恒为正", "缺限额用保守值，不再标 disabled")
     expect(chatBuilt.every((entry) => !("cost" in entry)), "聊天模型不输出 cost", "目录单价是渠道积分，宿主 cost 按美元/百万 token")
-    expect(chatBuilt.every((entry) => !("rate" in entry)), "聊天模型不输出 rate", "宿主把 rate 当每次请求的信用倍数")
+    const rateDivisor = 66.66
+    const minRate = 0.01
+    const expectedRateById = Object.fromEntries(
+      chatRows.map((row) => {
+        const price = Number(row?.inputPricePerM)
+        const rate = Number.isFinite(price) && price > 0 ? Number(Math.max(price / rateDivisor, minRate).toFixed(2)) : undefined
+        return [row.id, rate]
+      }),
+    )
     const zeroPriceIds = chatRows
       .filter((row) => row?.inputPricePerM !== null && row?.inputPricePerM !== undefined && row?.inputPricePerM !== "")
       .filter((row) => Number(row.inputPricePerM) === 0)
@@ -378,17 +386,38 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
       `缺少 tag：${missingTagIds.map((entry) => entry.id).slice(0, 5).join("、")}`,
     )
     expect(builtModels.every((entry) => typeof entry.name === "string" && entry.name.trim().length > 0), "运行时每条名称非空", "宿主按 name 显示")
+    const rateMismatches = chatBuilt.filter((entry) => (expectedRateById[entry.id] === undefined ? "rate" in entry : entry.rate !== expectedRateById[entry.id]))
     expect(
-      chatBuilt.every((entry) => (entry.free === true ? entry.tag === undefined : entry.tag === modelsModule._internal.billingTag)),
-      "非免费聊天模型带积分计费 tag，免费模型不带 tag",
-      `实际 ${JSON.stringify(chatBuilt.map((entry) => [entry.id, entry.free === true, entry.tag]))}`,
+      rateMismatches.length === 0,
+      "聊天模型 rate 按 inputPricePerM / 66.66 计算",
+      `不一致：${rateMismatches.map((entry) => `${entry.id}=${entry.rate}≠${expectedRateById[entry.id]}`).slice(0, 5).join("、")}`,
+    )
+    const nonFreeChat = chatBuilt.filter((entry) => entry.free !== true)
+    expect(
+      nonFreeChat.every((entry) => typeof entry.rate === "number" && entry.rate >= minRate && entry.rate <= 10),
+      "非免费聊天模型有 rate，且 rate 在 0.01–10 之间",
+      `实际 ${JSON.stringify(chatBuilt.map((entry) => [entry.id, entry.free === true, entry.rate]))}`,
+    )
+    expect(
+      chatBuilt.every((entry) => entry.free !== true || (!("rate" in entry) && !("tag" in entry))),
+      "免费聊天模型不带 rate 与 tag",
+      `实际 ${JSON.stringify(chatBuilt.filter((entry) => entry.free === true).map((entry) => [entry.id, entry.rate, entry.tag]))}`,
+    )
+    expect(
+      chatBuilt.every((entry) => !("tag" in entry) || entry.tag === modelsModule._internal.unmeasuredLimitTag || entry.tag === modelsModule._internal.unnamedTag),
+      "聊天模型不输出积分计费 tag",
+      `实际 ${JSON.stringify(chatBuilt.filter((entry) => "tag" in entry).map((entry) => [entry.id, entry.tag]))}`,
     )
     expect(
       builtModels.every((entry) => !("attachment" in entry.capabilities)),
       "模型能力不带无依据的 attachment 字段",
       "宿主未声明即不在能力里",
     )
-    expect(built["MiniMax-M4"]?.name === "MiniMax-M4" && built["MiniMax-M4"]?.tag === modelsModule._internal.billingTag, "MiniMax-M4 正常显示名称且带积分计费 tag", `实际：${built["MiniMax-M4"]?.name} / ${built["MiniMax-M4"]?.tag}`)
+    expect(
+      built["MiniMax-M4"]?.name === "MiniMax-M4" && built["MiniMax-M4"]?.rate === 0.08 && !built["MiniMax-M4"]?.tag,
+      "MiniMax-M4 正常显示名称且带倍率 0.08",
+      `实际：${built["MiniMax-M4"]?.name} / ${built["MiniMax-M4"]?.rate} / ${built["MiniMax-M4"]?.tag}`,
+    )
   } catch (error) {
     expect(false, "运行时模型目录可构建", String(error?.message ?? error))
   } finally {

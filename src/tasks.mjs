@@ -477,7 +477,7 @@ export async function generateImages({ auth, body, signal }) {
   const { width, height } = dimensionsOf(body?.size, DEFAULT_IMAGE_DIMENSIONS)
   const created = Math.floor(Date.now() / 1000)
   try {
-    const models = await loadTaskModels({ auth, capabilities: [1], signal })
+    const models = await loadTaskModels({ auth, capabilities: CAPABILITIES.image, signal })
     const resolution = resolutionFor(models.find((entry) => entry?.id === model), width, height)
     const graphInput = {
       model,
@@ -565,7 +565,7 @@ export async function createVideo({ auth, body, signal }) {
     return errorResponse(failureOf("视频生成需要 prompt、首帧或参考图", 400, "invalid_request"))
   }
   try {
-    const models = await loadTaskModels({ auth, capabilities: [4, 5, 101], signal })
+    const models = await loadTaskModels({ auth, capabilities: CAPABILITIES.video, signal })
     const resolution = resolutionFor(models.find((entry) => entry?.id === model), width, height)
     const { mode, template } = videoModeOf({ referenceImages, frames })
     const graphInput = {

@@ -2,7 +2,7 @@
 
 证据等级标注：**[实证]** = 从 asar/解包产物中原样读到；**[推断]** = 由代码结构合理推导，未直接看到常量；**[未决]** = 尚未搞清。
 
-安装包：本机已有安装包 `C:\Users\baijiuya\Downloads\workrally-0.9.27-win-x64-setup.exe`（未记录可公开下载的 URL）。版本 0.9.27，313225544 字节，PE32 i386，NSIS-3 Unicode，CompanyName=WorkRally Team，ProductName=WorkRally，LegalCopyright "Copyright _ Tencent"，SHA256 `1551a490362a0ff406a2e266e97c07f1b70f6cfb4b5e6b4e062b18d8441fbc43`（`certutil -hashfile workrally-0.9.27-win-x64-setup.exe SHA256`）。未运行 setup.exe。
+安装包：本机已有安装包 `C:\Users\baijiuya\Downloads\workrally-0.9.27-win-x64-setup.exe`，无公开下载 URL（官网只有登录页，未提供安装包直链；更新源 `https://zenvideo.gtimg.com/workrally-desktop` 是 electron-updater 的 `app-update.yml` feed，不是安装包地址）。版本 0.9.27，313225544 字节，PE32 i386，NSIS-3 Unicode，CompanyName=WorkRally Team，ProductName=WorkRally，LegalCopyright "Copyright _ Tencent"，SHA256 `1551a490362a0ff406a2e266e97c07f1b70f6cfb4b5e6b4e062b18d8441fbc43`（`certutil -hashfile workrally-0.9.27-win-x64-setup.exe SHA256`）。未运行 setup.exe。
 
 ---
 
@@ -134,7 +134,7 @@ Token 字段：主产品没有单独 token 字段，鉴权即 Cookie 串；知�
 - **计费业务类型枚举**：`desktop-model-inner`、`desktop-app-inner`、`desktop-unknown-inner`、`desktop-model-outer`、`desktop-app-outer`、`desktop-unknown-outer`、`desktop-canvas`、`desktop_canvas_workflow`、`desktop_gen_studio_image`…（`main.js:2366` 附近常量 `Do`）。
 - **成本看板**：`/zenvfx/api/trpc/CostDashboard`（`renderer/assets/index-byEfo8zH.js:2:7742`）。
 - **充值/会员页**：`/token/user/pay-management`、`/token/admin/pay-management`（`renderer/assets/main-Cn3QhKuG.js:5279`）；支付弹窗标题含「积分充值」「会员充值」（`main.js:4040` 附近）。
-- **额度有独立查询接口，判定分两层**：客户端有余额/额度接口。`Billing/GetBalance` 返回积分余额（`balance`，回退 `present_balance`），`Billing/GetCorpTotalQuota` 返回 `total_quota`/`used_amount`/`remaining_quota`，`Billing/GetCorpQuotaMode` 返回 `mode`/`quota_enabled`/`reset_cycle`；另有 `Billing/GetMyQuota`、`GetMyProjectQuota`。调用链见 `quota-tasks.md` A5 表（第 76–83 行），字段语义见 A6（第 104–118 行）。超额兜底仍由 llmproxy 返回的 `429 insufficient_quota` 等文案识别（客户端正则 `quota_exceeded|insufficient_quota|insufficient_balance|额度已用尽|额度不足|积分不足|余额不足`，`main.js:561:2997`、`main.js:1857` `vun`）。**[实证]**
+- **额度有独立查询接口，判定分两层**：客户端有余额/额度接口。`Billing/GetBalance` 返回积分余额（`balance`，回退 `present_balance`），`Billing/GetCorpTotalQuota` 返回 `total_quota`/`used_amount`/`remaining_quota`，`Billing/GetCorpQuotaMode` 返回 `mode`/`quota_enabled`/`reset_cycle`；另有 `Billing/GetMyQuota`、`GetMyProjectQuota`。调用链见 `quota-tasks.md` A5 表（第 76–83 行），字段语义见 A6（第 104–118 行）。超额兜底由 llmproxy 返回的 `402 insufficient_quota` 识别（`captures/402-insufficient-quota.json`：HTTP 402，`{"error":{"type":"insufficient_quota","code":"2011"}}`；客户端正则 `quota_exceeded|insufficient_quota|insufficient_balance|额度已用尽|额度不足|积分不足|余额不足`，`main.js:561:2997`、`main.js:1857` `vun`）。**[实证]**
 - 套餐/权益下发：`GET /zenstudio/api/getShiplyConfig`（功能开关 toggles，`main.js:2001:13392`）。
 
 ---

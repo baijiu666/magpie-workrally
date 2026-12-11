@@ -75,8 +75,9 @@ export function quotaWindowsOf({ balance, balanceText = "", quotaInfo, quotaEnab
   const limit = normalizeAmount(quotaInfo?.total_quota)
   const usedAmount = normalizeAmount(quotaInfo?.used_amount)
   const remainingQuota = normalizeAmount(quotaInfo?.remaining_quota)
-  const amount =
-    usedAmount ?? (remainingQuota !== null && limit !== null && remainingQuota >= 0 ? limit - remainingQuota : null)
+  const derivedAmount =
+    limit !== null && remainingQuota !== null && limit > 0 ? Math.max(0, limit - remainingQuota) : null
+  const amount = usedAmount ?? derivedAmount
   const activeLimit = quotaEnabled === false ? null : limit
   if (activeLimit === null) {
     if (amount === null) return [textWindowOf(DISPLAY.missing)]

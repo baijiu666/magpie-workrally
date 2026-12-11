@@ -1,5 +1,29 @@
 # 更新记录
 
+## 0.1.7 — 2026-12-11
+
+收尾：额度 `amount` 缺省、能力码唯一来源、清单死键、文档纠错与篇幅收敛。
+
+改了什么：
+
+- `src/quota.mjs`：`limit>0` 且缺 `amount` 时用 `limit - remaining_quota` 补齐（skill 8.2 第 2 行）；剩余大于总量取 0；两者都缺时不出条。
+- `src/tasks.mjs`：生图取 `CAPABILITIES.image`、视频取 `CAPABILITIES.video`，不再写能力码字面量。
+- `package.json`：删除 `systemPrompt.firstLine` 死键，`source` 改为「用户可改，未设置；%USERPROFILE%\.workrally\agents\personal\PERSONA.md」；`subscription.billing` 由 `credits` 改为渠道原文 `积分`；版本 0.1.7。
+- 测试：`tests/quota.test.mjs` 新增「剩余大于总量取 0」「已用与剩余并存以已用为准」两条；`tests/properties.test.mjs` 额度不变量加 `amount >= 0`；`tests/manifest.test.mjs` 断言无 `firstLine` 且 `source` 为原文。
+- 文档：`docs/parity.md` 无效请求审计改为「`Billing/Pricing` 调用：生图与语音报价；未用于聊天」（`src/tasks.mjs:296`、`:494`、`:751`）；`structure.md` 超额兜底改 `402 insufficient_quota` 并引 `captures/402-insufficient-quota.json`，安装包写明「本机已有，无公开下载 URL」；`task-models.md` 合计改 67；`acceptance.md` 线上改 0.1.6 `c3e0871`、属性测试改 10 条、测试改 126 项、性能数字更新；`reconcile.md` 新增「清单元数据」「排除清单」「沙箱冒烟」；`README.md` 93→80 行、`docs/parity.md` 74→45 行、`models.md` 261→260 行。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 126 项通过
+node scripts/check.mjs .          # 通过 209 · 失败 0
+node scripts/bench.mjs            # p50 listModels 1.09 / chat 0.06 / usage 0.14 ms
+```
+
+沙箱冒烟（临时 HOME + `MAGPIE_ADDR=127.0.0.1:3499`）：`plugin add` exit 0；`plugin list --json` 列出 12 个文件、`providers:[]`（未登录）；`plugin login workrally` 到方法选择后 EOF；`quota` 输出 `nothing to tell`。真实宿主：`workrally (WorkRally, 67 models) signed in as baijiu`，`magpie models | grep -c workrally/` = 24。
+
+未验证与已知问题：聊天与额度仍无成功样本（本机余额 0，HTTP 402 `insufficient_quota`）；沙箱需 `MAGPIE_BUN` 指向本机缓存 Bun，否则宿主下载 Bun 1.4.2 失败。
+
 ## 0.1.6 — 2026-12-11
 
 补齐嵌入与重排序通道，额度按 skill 8.2 七行重写，名称不截断，能力码与端点路径去重，登录导入重试与并发，200 业务错误转码。
@@ -26,13 +50,31 @@ node scripts/check.mjs .          # 通过 206 · 失败 0
 
 真实调用（本机已登录 Cookie）：3 个嵌入模型均 200（ada-002/3-small 1536 维，bge-large-zh 1024 维、上游 `model:"default"`）；rerank 返回 200 业务错误 `Connection refused .../v1/rerank`，插件转 502 并附原文。
 
+### 0.1.6 倍率显示修正（同日）
+
+- `src/models.mjs`：聊天模型按 `inputPricePerM` 输出 `rate`，公式与客户端一致：`Number(Math.max(inputPricePerM / 66.66, 0.01).toFixed(2))`（证据 `main-Cn3QhKuG.js:5272:57855`、`main-Cn3QhKuG.js:5272:57873`）。`2` 显示 `0.03×`，`0.8` 显示 `0.01×`，`5` 显示 `0.08×`。
+- `src/models.mjs`：删除 `tag: "积分计费"` 的产生逻辑与 `BILLING_TAG` 常量。聊天模型不再用 tag 提示计费；`free: true` 的模型不带 `rate`、不带任何 `tag`；`未命名`、`限额未实测` 保留，缺限额的非免费模型仍标 `限额未实测`。图像/视频/TTS 目录无单价，维持无 `rate`。
+- `tests/models.test.mjs`：断言非免费聊天模型有 `rate` 且无 tag；`rate` 与公式一致（`2 → 0.03`、`0.8 → 0.01`、`5 → 0.08`）；`free: true` 无 `rate` 无 `tag`。
+- `tests/properties.test.mjs`：600 例不变量改为「正单价必出两位小数 `rate` 且在 0.01–10；免费模型无 rate 无 tag；缺限额非免费模型标 `限额未实测`」。
+- `scripts/check.mjs`：删除「非免费聊天模型带积分计费 tag」，改为「非 free 聊天模型有 `rate`，值等于 `inputPricePerM / 66.66` 且落在 0.01–10」。
+- 文档：`docs/parity.md` 模型目录行与聊天价格行改写；`docs/reverse/workrally/reconcile.md` 增加倍率来源、公式与证据行号；`README.md` 价格段改为「按积分计费，界面显示倍率」。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 124 项通过
+node scripts/check.mjs .          # 通过 210 · 失败 0
+```
+
+宿主核对：热重载后 `plugin-providers.json` 的 `workrally` 8 个聊天模型 `rate` 为 0.01–0.12，`tag` 为空。
+
 ### 0.1.6 收尾修正（同日）
 
 - `src/export-accounts.mjs`：`signIn` 为 `expired` 的账号跳过导出，消息写「跳过 N 个已失效账号」；账号全部失效时不写文件并给原因。
-- `src/models.mjs`：非免费聊天模型加 `tag: "积分计费"`（`free: true` 不带 tag；未命名与限额未实测优先）；删除所有模型条目里没有逆向依据的 `capabilities.attachment`。
+- `src/models.mjs`：聊天模型按 `inputPricePerM` 输出倍率（见上方「倍率显示修正」），不再用计费 tag；删除所有模型条目里没有逆向依据的 `capabilities.attachment`。
 - `scripts/bench.mjs`：新增本机开销测量（`listModels` 50 次、`chat` 到发出请求 100 次、`usage` 100 次，输出 p50/p95），替代临时脚本。
 - 文档：`structure.md` 三处旧结论改为余额接口、`Network\Cookies` 与实测结论，补安装包 SHA256；`acceptance.md` 按当前测试/自检/提交数改写；`docs/parity.md` 补「差距」列、嵌入与重排序实测证据、无效请求审计、可复现性能命令；`README.md` 增加「未验证 / 已知问题 / 绕过 / 风险」；`reconcile.md` 所有代码落点补行号；新增 `docs/reverse/workrally/captures/`（8 个脱敏样本）。
-- 无效请求审计：`Billing/Pricing`（生图报价）不调用；聊天、模型目录、额度三条链路的上游调用均有消费点，明细见 `docs/parity.md`「无效请求审计」。
+- 无效请求审计：`Billing/Pricing` 只在生图与语音提交前询价（`src/tasks.mjs:494`、`:751`），不用于聊天；聊天、模型目录、额度三条链路的上游调用均有消费点，明细见 `docs/parity.md`「无效请求审计」。
 
 验证：
 
@@ -72,7 +114,7 @@ node scripts/check.mjs .          # 通过 166 · 失败 0
 
 - `src/quota.mjs`：`Billing/GetCorpTotalQuota` 的 `total_quota < 0` 或 `Billing/GetCorpQuotaMode` 的 `quota_enabled === false` 判为不限额度，给文字窗口 `{ name: "积分", unit: "积分", display: "不限额" }`，不再给 `balance`。宿主 `internal/provider/routing.go` 对 `balance <= 0` 设置 `Used = 100`，旧实现让账号被当成已用尽并跳过。
 - `src/quota.mjs`：有 `limit > 0` 时只给 `name`/`limit`/`amount`/`used`/`unit`，删除 `span` 与 `display`。没有真实重置锚点，`span` 会让界面永远显示「30 天后重置」（`internal/provider/quotas.go`）；有总量时宿主按 `amount`/`limit` 画条，`display` 被忽略。
-- `src/models.mjs`：聊天模型不再输出 `cost` 与 `rate`。目录的 `inputPricePerM`/`outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 是渠道积分单价；宿主 `internal/provider/models.go` 的 `Price` 与 Usage 页按美元/百万 token 渲染与统计，单位不同，直接映射会把积分价当美元展示。只保留 `inputPricePerM === 0` 时给 `free: true`，价格只在 README 说明「按积分计费，单价见客户端」。
+- `src/models.mjs`：聊天模型不再输出 `cost` 与 `rate`（0.1.6 起按客户端公式恢复 `rate`，见「0.1.6 倍率显示修正」）；目录的 `inputPricePerM`/`outputPricePerM`/`cacheReadPricePerM`/`cacheWritePricePerM` 是渠道积分单价；宿主 `internal/provider/models.go` 的 `Price` 与 Usage 页按美元/百万 token 渲染与统计，单位不同，直接映射会把积分价当美元展示。只保留 `inputPricePerM === 0` 时给 `free: true`，价格只在 README 说明「按积分计费，单价见客户端」。
 - `src/models.mjs`：`reasoning_effort.options` 按白名单 `minimal/low/medium/high/xhigh/max` 归一后输出 `variants`；没有合法档位或 `supportsReasoning` 为假时 `capabilities.reasoning = false`。目录里 3 条带档位：`deepseek-v4.1-flash-official`、`glm-5.3-flash-external`、`glm-5.3-external`。
 - `src/models.mjs`：聊天模型缺 `contextLength` 或 `maxOutputTokens` 时不再设 `disabled: true`（宿主 `internal/plugin/providers.go` 的 `Model` 没有该字段，只过滤 `status: "deprecated"`），改为保守值 `context: 32000`、`output: 4096`，并加 `tag: "限额未实测"`。全仓不再产出 `disabled`。
 - `src/chat.mjs`、`index.mjs`：读宿主 `x-magpie-effort` 头，写入请求体 `reasoning_effort`（已有值不覆盖，非法值丢弃），让 `variants` 可选档位真正生效。
@@ -80,7 +122,7 @@ node scripts/check.mjs .          # 通过 166 · 失败 0
 - `index.mjs`：`auth.importFroms` 补 en/zh 文案。
 - `src/export-accounts.mjs`：导出动作补 `labels` 与 `confirms` 的 en/zh。
 - `tests/quota.test.mjs`：改为「不限额度 → 无 `balance`、`display: "不限额"`」「有 limit → 有 `amount`/`limit`/`used`、无 `span`/`display`」「`quota_enabled=false` → 不限额」「任何 `reset_cycle` 都不输出 `span`」。
-- `tests/models.test.mjs`：改写价格断言为「无 `cost`、无 `rate`」，新增「非零输入价不得出现 `cost` 或 `rate`」；保留 `free` 只来自 `inputPricePerM === 0`、`variants` 与目录一致、缺限额给保守值与 `tag`、无 `disabled`。
+- `tests/models.test.mjs`：改写价格断言为「无 `cost`、无 `rate`」（0.1.6 倍率修正后改为断言 `rate` 与公式一致），新增「非零输入价不得出现 `cost` 或 `rate`」；保留 `free` 只来自 `inputPricePerM === 0`、`variants` 与目录一致、缺限额给保守值与 `tag`、无 `disabled`。
 - `tests/properties.test.mjs`：600 例不变量改为「limit 恒为正，variants 与目录档位一致，价格不落 `cost`/`rate`」。
 - `tests/chat.test.mjs`、`tests/entry.test.mjs`：新增档位写入与非法值丢弃、`x-magpie-effort` 端到端。
 - `scripts/check.mjs`：价格断言改为「聊天模型不存在 `cost` 或 `rate`；`free` 只来自 `inputPricePerM === 0`」，并保留 `variants` 与 fixture 一致、缺限额保守值、不限额度与画条窗口、登录与导出动作多语言断言。

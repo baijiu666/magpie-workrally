@@ -128,6 +128,26 @@ test("8.2 第 2 行：只有 limit 没有已用时不画条", async () => {
   assert.deepEqual(windows, [])
 })
 
+test("8.2 第 2 行：剩余大于总量时 amount 取 0，不出负值", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 100, remaining_quota: 150 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", amount: 0, limit: 100, used: 0, unit: "积分" }])
+})
+
+test("8.2 第 2 行：已用与剩余同时存在时以已用为准", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 100, used_amount: 55, remaining_quota: 30 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", amount: 55, limit: 100, used: 55, unit: "积分" }])
+})
+
 test("8.2 第 3 行：limit=0 且 amount>0 给「已用尽」", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: 0, used_amount: 40 } }),
