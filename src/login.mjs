@@ -4,8 +4,8 @@ import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "nod
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
 import { findChromiumBrowser, launchChromiumLoginWindow, openDevToolsConnection, waitForCondition } from "./browser-runtime.mjs"
-import { ERROR_TEXT, RallyError, cookieHeader, request, sanitizeText } from "./http.mjs"
-import { SERVER, clientDirectory, cookieHost, provider } from "./manifest.mjs"
+import { ERROR_TEXT, RallyError, cookieHeader, parseObjectOrNull, request, sanitizeText } from "./http.mjs"
+import { SERVER, clientDirectory, cookieHost, provider, providerId } from "./manifest.mjs"
 
 export const LOGIN_URL = `${SERVER}/ps-login?source=client`
 
@@ -23,32 +23,45 @@ const SAFE_STORAGE_SALT = "saltysalt"
 const SAFE_STORAGE_ITERATIONS = 1003
 const SAFE_STORAGE_KEY_LENGTH = 16
 
-export const methods = Object.freeze([
-  {
-    type: "oauth",
-    label: "浏览器登录",
-    async authorize(_inputs, { signal } = {}) {
-      const controller = new AbortController()
-      forwardSignal(signal, controller)
-      const pending = browserLogin({ signal: controller.signal })
-      return {
-        url: LOGIN_URL,
-        method: "auto",
-        opened: true,
-        callback(_code, options) {
-          forwardSignal(options?.signal ?? options, controller)
-          return pending
-        },
-      }
+const BROWSER_LOGIN_METHOD = Object.freeze({
+  type: "oauth",
+  label: "浏览器登录",
+  async authorize(_inputs, { signal } = {}) {
+    const controller = new AbortController()
+    forwardSignal(signal, controller)
+    const pending = browserLogin({ signal: controller.signal })
+    return {
+      url: LOGIN_URL,
+      method: "auto",
+      opened: true,
+      callback(_code, options) {
+        forwardSignal(options?.signal ?? options, controller)
+        return pending
+      },
+    }
+  },
+})
+
+export function createLoginMethods({ importLocal = importFromLocal } = {}) {
+  return Object.freeze([
+    BROWSER_LOGIN_METHOD,
+    {
+      type: "api",
+      keyless: true,
+      label: "从本机导入",
+      labels: { en: "Import from this computer" },
+      async authorize(_inputs, opts = {}) {
+        try {
+          return await importLocal({ signal: opts?.signal })
+        } catch (error) {
+          return { type: "failed", error: String(error?.message ?? error) }
+        }
+      },
     },
-  },
-  {
-    type: "api",
-    label: "从本机导入",
-    placeholder: "粘贴 Cookie 串（name=value; ...）",
-    keyless: false,
-  },
-])
+  ])
+}
+
+export const methods = createLoginMethods()
 
 function forwardSignal(source, controller) {
   if (typeof source?.addEventListener === "function") {
@@ -380,11 +393,11 @@ function cookieDecryptorOf({ platform, directory }) {
 
 export async function importFromLocal({ platform = process.platform, env = process.env, homeDirectory = homedir(), signal } = {}) {
   const directory = cookieDirectoryOf({ platform, env, homeDirectory })
-  if (!directory) return [{ type: "failed", error: `${platform} 的本机导入未实现，请改用粘贴 Cookie` }]
+  if (!directory) return { type: "failed", error: `${platform} 的本机导入未实现，请改用粘贴 Cookie` }
   const cookieDatabase = join(directory, "Network", "Cookies")
   const requiredFiles = platform === "win32" ? [cookieDatabase, join(directory, "Local State")] : [cookieDatabase]
   if (requiredFiles.some((file) => !existsSync(file))) {
-    return [{ type: "failed", error: `没有找到 ${provider.name} 客户端登录数据，已查 ${directory}` }]
+    return { type: "failed", error: `没有找到 ${provider.name} 客户端登录数据，已查 ${directory}` }
   }
 
   let cookie
@@ -393,29 +406,46 @@ export async function importFromLocal({ platform = process.platform, env = proce
     const values = await readCookieValues({ cookieDatabase, decryptValue })
     cookie = COOKIE_NAMES.filter((name) => values.has(name)).map((name) => `${name}=${values.get(name)}`).join("; ")
   } catch (error) {
-    return [{ type: "failed", error: sanitizeText(error?.message ?? error, 500) }]
+    return { type: "failed", error: sanitizeText(error?.message ?? error, 500) }
   }
-  if (!isLoggedIn(cookie)) return [{ type: "failed", error: `${provider.name} 客户端没有 ${COOKIE_HOST} 的登录 Cookie` }]
+  if (!isLoggedIn(cookie)) return { type: "failed", error: `${provider.name} 客户端没有 ${COOKIE_HOST} 的登录 Cookie` }
 
   const account = await readAccount({ cookie, signal }).catch(() => null)
-  if (!account) return [{ type: "failed", error: `${provider.name} 本机 Cookie 已失效，请在客户端重新登录` }]
-  return [account]
+  if (!account) return { type: "failed", error: `${provider.name} 本机 Cookie 已失效，请在客户端重新登录` }
+  return account
+}
+
+function cookieListOfEntry(entry) {
+  const text = String(entry ?? "").trim()
+  if (!text) return []
+  const exported = parseObjectOrNull(text)
+  if (!exported) return [text]
+  const bucket = exported[providerId()] ?? exported.accounts ?? exported
+  const values = Array.isArray(bucket) ? bucket : Object.values(bucket ?? {})
+  const cookies = []
+  for (const value of values) {
+    if (!value || typeof value !== "object" || Array.isArray(value)) continue
+    const cookie = cookieHeader({ key: value.cookie ?? value.access ?? value.key })
+    if (cookie) cookies.push(cookie)
+  }
+  return cookies.length > 0 ? cookies : [text]
 }
 
 export async function importAccounts(texts, { signal } = {}) {
   const entries = Array.isArray(texts) ? texts.map((text) => String(text ?? "").trim()).filter(Boolean) : []
-  if (entries.length === 0) return importFromLocal({ signal })
+  if (entries.length === 0) return [await importFromLocal({ signal })]
   const results = []
   for (const entry of entries) {
-    const cookie = cookieHeader({ key: entry })
-    if (!cookie) {
-      results.push({ type: "failed", error: "粘贴的 Cookie 串需要 name=value 形式" })
-      continue
+    for (const cookie of cookieListOfEntry(entry)) {
+      if (!cookieHeader({ key: cookie })) {
+        results.push({ type: "failed", error: "导入内容里没有可用 Cookie：需要导出账号 JSON 或 name=value 形式的 Cookie 串" })
+        continue
+      }
+      const account = await readAccount({ cookie, signal }).catch(() => null)
+      results.push(account ?? { type: "failed", error: `${provider.name} 导入的 Cookie 无效或已失效` })
     }
-    const account = await readAccount({ cookie, signal }).catch(() => null)
-    results.push(account ?? { type: "failed", error: `${provider.name} 粘贴的 Cookie 无效或已失效` })
   }
   return results
 }
 
-export const _internal = { probeWindow, loginCookieNames, isLoggedIn }
+export const _internal = { probeWindow, loginCookieNames, isLoggedIn, createLoginMethods }

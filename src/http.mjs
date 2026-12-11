@@ -35,7 +35,7 @@ export function sanitizeText(text, max = 400) {
   return cleaned.length > max ? `${cleaned.slice(0, max)}…` : cleaned
 }
 
-function parseObjectOrNull(text) {
+export function parseObjectOrNull(text) {
   if (typeof text !== "string") return null
   try {
     const value = JSON.parse(text)

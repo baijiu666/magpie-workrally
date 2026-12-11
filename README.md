@@ -9,13 +9,13 @@
 - 视频：30 个视频模型。`POST /v1/videos` 起任务，`GET /v1/videos/{id}` 查状态，`GET /v1/videos/{id}/content` 取字节（`src/tasks.mjs`）。
 - 语音：`POST /v1/audio/speech`，2 个 TTS 模型，返回 `audio/*` 字节（`src/tasks.mjs` 的 `speech`）。
 - 额度：`Billing/GetCorpTotalQuota`、`Billing/GetBalance`、`Billing/GetCorpQuotaMode`（`src/quota.mjs`）。
-- 登录：浏览器登录 + 从本机导入（`src/login.mjs`）。
+- 登录：浏览器登录 + 从本机导入（一键读取本机客户端登录态，`src/login.mjs`）。
 - 导出账号：卡片动作写到 `~/Downloads/magpie-workrally-accounts-<时间戳>.json`，POSIX 0600。
 
 ## 使用
 
 1. 在 magpie 里添加本插件。
-2. 登录：选「浏览器登录」，或「从本机导入」读取 WorkRally 客户端 Cookie。
+2. 登录：从本机导入点一下自动读取；从文件导入选择 JSON 或粘贴 Cookie 串。也可用「浏览器登录」。
 3. 选模型聊天。生图、视频、语音由宿主按模型能力路由到插件。
 
 ## 模型与计费

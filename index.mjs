@@ -106,6 +106,7 @@ export function server() {
   const auth = {
     provider: PROVIDER_ID,
     methods: [...methods],
+    importFrom: "选择 magpie 导出的账号 JSON，或粘贴 Cookie 串",
 
     async import(texts, { signal } = {}) {
       try {

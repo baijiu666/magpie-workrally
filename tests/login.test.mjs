@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { awaitLogin, importFromLocal, methods } from "../src/login.mjs"
+import { _internal, awaitLogin, importAccounts, importFromLocal, methods } from "../src/login.mjs"
 import { clientDirectory, provider } from "../src/manifest.mjs"
 
 const BROWSER_NAME_PATTERN = /chrome|chromium|edge|quark|夸克|360|safari/i
@@ -29,13 +29,49 @@ test("浏览器登录在前且本机导入是 api 方式", () => {
   assert.equal(methods[1].type, "api")
 })
 
+test("本机导入无输入框，keyless 且带 authorize", () => {
+  const method = methods[1]
+  assert.equal(method.keyless, true)
+  assert.equal("placeholder" in method, false, "本机导入不应要求粘贴")
+  assert.equal(typeof method.authorize, "function")
+  assert.equal(method.labels.en, "Import from this computer")
+})
+
+test("本机导入 authorize 返回单个结果对象，不是数组", async () => {
+  const fakeAccount = { type: "success", cookie: "koa:sess=a; zaccesstoken=b", accountId: "u:c", uid: "u", corpId: "c", name: "甲" }
+  let receivedSignal
+  const injected = _internal.createLoginMethods({
+    importLocal: async ({ signal } = {}) => {
+      receivedSignal = signal
+      return fakeAccount
+    },
+  })
+  const controller = new AbortController()
+  const result = await injected[1].authorize([], { signal: controller.signal })
+  assert.equal(Array.isArray(result), false)
+  assert.deepEqual(result, fakeAccount)
+  assert.equal(receivedSignal, controller.signal)
+})
+
+test("本机导入 authorize 捕获异常返回 failed 对象", async () => {
+  const injected = _internal.createLoginMethods({
+    importLocal: async () => {
+      throw new Error("读取失败")
+    },
+  })
+  const result = await injected[1].authorize([], {})
+  assert.equal(Array.isArray(result), false)
+  assert.equal(result.type, "failed")
+  assert.equal(result.error, "读取失败")
+})
+
 test("本机导入用清单 clientDirectory 拼目录，不用显示名", async () => {
   const sandbox = mkdtempSync(join(tmpdir(), "magpie-workrally-test-"))
   try {
-    const results = await importFromLocal({ platform: "win32", env: { APPDATA: sandbox }, homeDirectory: sandbox })
-    assert.equal(results.length, 1)
-    assert.equal(results[0].type, "failed")
-    assert.equal(results[0].error.includes(join(sandbox, "WorkRally")), true, results[0].error)
+    const result = await importFromLocal({ platform: "win32", env: { APPDATA: sandbox }, homeDirectory: sandbox })
+    assert.equal(Array.isArray(result), false)
+    assert.equal(result.type, "failed")
+    assert.equal(result.error.includes(join(sandbox, "WorkRally")), true, result.error)
   } finally {
     rmSync(sandbox, { recursive: true, force: true })
   }
@@ -94,4 +130,38 @@ test("awaitLogin 连续 2 次空页面后恢复有页面则不判定关闭", asy
   )
   assert.equal(probes, 3)
   assert.notEqual(result.error, "登录窗口已关闭，请重新登录")
+})
+
+function withStubFetch(handler, run) {
+  const originalFetch = globalThis.fetch
+  globalThis.fetch = async (input, init = {}) => handler(new Request(input, init))
+  return run().finally(() => {
+    globalThis.fetch = originalFetch
+  })
+}
+
+test("auth.import 接受 Cookie 串返回数组", async () => {
+  const results = await withStubFetch(
+    () => new Response(JSON.stringify({ code: 401 }), { status: 401 }),
+    () => importAccounts(["koa:sess=a; zaccesstoken=b", "koa:sess=c; zaccesstoken=d"]),
+  )
+  assert.equal(Array.isArray(results), true)
+  assert.equal(results.length, 2)
+  assert.equal(results[0].type, "failed")
+})
+
+test("auth.import 接受导出账号 JSON 返回数组", async () => {
+  const exported = JSON.stringify({ [provider.id]: { "u1:c1": { cookie: "koa:sess=a; zaccesstoken=b" } } })
+  const results = await withStubFetch(
+    () =>
+      new Response(
+        JSON.stringify({ code: 0, userInfo: { self: { id: "u1", name: "甲" }, corp: { id: "c1", name: "企业" } } }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    () => importAccounts([exported]),
+  )
+  assert.equal(Array.isArray(results), true)
+  assert.equal(results.length, 1)
+  assert.equal(results[0].type, "success")
+  assert.equal(results[0].accountId, "u1:c1")
 })

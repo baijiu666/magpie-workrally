@@ -24,6 +24,7 @@
 - 轮询只在 `signal.aborted` 时停止，退避 2s→×2→10s。
 - 通用代理白名单：只转发 `/api/llmproxy/`、`/zenstudio/api/`、`/zenvfx/api/`，其它路径返回 400。
 - 新增 `tests/`、`scripts/check.mjs`、`README.md`、`docs/parity.md`。
+- 0.1.0 未发布前修正「从本机导入」为一键读取：点一下直接读本机客户端登录态，不再弹 Cookie 输入框；「从文件导入」接受 magpie 导出的账号 JSON 或 Cookie 串。
 
 性能基线（本机 Windows，桩 fetch 返回 fixture，n=200、预热 20）：p50 `listModels` 0.94 ms、`chat` 本地 0.03 ms、`usage` 0.08 ms。
 
