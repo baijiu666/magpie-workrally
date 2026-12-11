@@ -2,7 +2,7 @@ import test, { afterEach } from "node:test"
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 
-import { listModels } from "../src/models.mjs"
+import { listModels, _internal as modelsInternal } from "../src/models.mjs"
 
 const DESKTOP_CATALOG = readFileSync(new URL("./fixtures/desktop-models.raw.json", import.meta.url), "utf8")
 const TASK_CATALOG = readFileSync(new URL("./fixtures/task-models.response.json", import.meta.url), "utf8")
@@ -45,7 +45,7 @@ test("模型目录是以真实 id 为键的对象，键不含下标", async () =
   const models = await listModels({ auth: AUTH })
   assert.equal(Array.isArray(models), false)
   const keys = Object.keys(models)
-  assert.equal(keys.length, 70)
+  assert.equal(keys.length, 64)
   for (const key of keys) {
     assert.equal(models[key].id, key, `键 ${key} 与条目 id ${models[key].id} 不一致`)
     assert.equal(/^\d+$/.test(key), false, `键不应是纯数字下标：${key}`)
@@ -54,21 +54,49 @@ test("模型目录是以真实 id 为键的对象，键不含下标", async () =
   assert.equal(models["ttrqp3crkr"].api.id, "ttrqp3crkr")
 })
 
-test("目录总数 70，图像 24，视频 30，TTS 2，disabled 音频 6", async () => {
+test("目录总数 64，图像 24，视频 30，TTS 2，不含音色克隆与音乐条目", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = Object.values(await listModels({ auth: AUTH }))
-  assert.equal(models.length, 70)
+  assert.equal(models.length, 64)
   assert.equal(models.filter((model) => model.capabilities.output.image === true).length, 24)
   assert.equal(models.filter((model) => model.capabilities.output.video === true).length, 30)
   const audio = models.filter((model) => model.capabilities.output.audio === true)
-  assert.equal(audio.length, 8)
-  assert.deepEqual(
-    audio.filter((model) => !model.disabled).map((model) => model.id).sort(),
-    ["p9n5s51633", "zquqqkc036"],
-  )
-  const disabled = models.filter((model) => model.disabled === true)
-  assert.equal(disabled.length, 6)
-  for (const model of disabled) assert.equal(model.capabilities.output.audio, true)
+  assert.deepEqual(audio.map((model) => model.id).sort(), ["p9n5s51633", "zquqqkc036"])
+  assert.equal(models.filter((model) => model.disabled === true).length, 0)
+  for (const id of ["nt9j5tt6jl", "2wty8lhla4", "qzqubc4q6c", "vr03vp8kpk", "gz53r6xcxu", "jtj5xffx6s"]) {
+    assert.equal(models.some((model) => model.id === id), false, `能力 14/15 的 ${id} 不应列出`)
+  }
+})
+
+test("可读 id 直接当名称且不带 tag；不可读 id 无名称时才带未命名 tag", async () => {
+  stubCatalog({ task: jsonResponse(TASK_CATALOG) })
+  const models = Object.values(await listModels({ auth: AUTH }))
+  for (const model of models) {
+    assert.ok(model.name.trim().length > 0, `${model.id} 名称为空`)
+    const mustTag = modelsInternal.isOpaqueId(model.id) && model.name === model.id
+    assert.equal("tag" in model, mustTag, `${model.id} 的 tag 与判据不一致（名称 ${model.name}）`)
+  }
+  const miniMax = models.find((model) => model.id === "MiniMax-M4")
+  assert.equal(miniMax.name, "MiniMax-M4")
+  assert.equal("tag" in miniMax, false)
+  assert.deepEqual(models.filter((model) => model.tag === "未命名").map((model) => model.id), [])
+
+  const opaque = modelsInternal.chatModelEntry({ id: "kqu2ixwuz3", contextLength: 1000, maxOutputTokens: 100 })
+  assert.equal(opaque.name, "kqu2ixwuz3")
+  assert.equal(opaque.tag, "未命名")
+
+  const readable = modelsInternal.chatModelEntry({
+    id: "Seedream-5.5",
+    name: "Seedream-5.5",
+    contextLength: 1000,
+    maxOutputTokens: 100,
+  })
+  assert.equal(readable.name, "Seedream-5.5")
+  assert.equal("tag" in readable, false)
+
+  const readableWithBonus = modelsInternal.chatModelEntry({ id: "贝宝-3", contextLength: 1000, maxOutputTokens: 100 })
+  assert.equal(readableWithBonus.name, "贝宝-3")
+  assert.equal("tag" in readableWithBonus, false)
 })
 
 test("图像模型 output.image 为 true 且不带 limit", async () => {
@@ -90,7 +118,7 @@ test("视频模型 output.video 为 true", async () => {
   for (const model of videos) assert.equal(model.api.url, "/v1/videos")
 })
 
-test("TTS 条目走 /v1/audio/speech 且无 limit，disabled 音频条目为 disabled", async () => {
+test("TTS 条目走 /v1/audio/speech 且无 limit；能力 14/15 条目不出现", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = await listModels({ auth: AUTH })
   for (const id of ["p9n5s51633", "zquqqkc036"]) {
@@ -103,17 +131,14 @@ test("TTS 条目走 /v1/audio/speech 且无 limit，disabled 音频条目为 dis
     assert.equal("disabled" in entry, false)
   }
   for (const id of ["nt9j5tt6jl", "gz53r6xcxu", "jtj5xffx6s", "2wty8lhla4", "qzqubc4q6c", "vr03vp8kpk"]) {
-    const entry = models[id]
-    assert.ok(entry, `缺少 disabled 音频条目 ${id}`)
-    assert.equal(entry.disabled, true)
-    assert.equal(entry.capabilities.output.audio, true)
+    assert.equal(models[id], undefined, `能力 14/15 的 ${id} 不应出现`)
   }
 })
 
 test("聊天模型视觉按实测覆盖", async () => {
   stubCatalog({ task: jsonResponse(TASK_CATALOG) })
   const models = await listModels({ auth: AUTH })
-  assert.equal(Object.keys(models).length, 70)
+  assert.equal(Object.keys(models).length, 64)
   assert.equal(models["hy4"].capabilities.input.image, true)
   assert.equal(models["minimax-m3-external"].capabilities.input.image, false)
   assert.ok(models["hy4"].limit.context > 0)

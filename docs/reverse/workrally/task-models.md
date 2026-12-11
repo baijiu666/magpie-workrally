@@ -88,7 +88,7 @@
 | 5 | REFERENCETOVIDEO | 101 | FRAMETOVIDEO |
 | 6 | VIDEOEDIT_LEGACY | 106 | MINIMAX_AUDIO |
 
-分类规则：命中 1/2 → 图像；命中 4/5/6/16/19/101 → 视频；其余音频（12/14/15/106）。共 24 图像 + 30 视频 + 8 音频 = 62。插件模型目录另含 8 个聊天模型，合计 70 条。
+分类规则：命中 1/2 → 图像；命中 4/5/6/16/19/101 → 视频；其余音频（12/14/15/106）。共 24 图像 + 30 视频 + 8 音频 = 62。插件只列 24 图像 + 30 视频 + 能力 12/106 的 2 条 TTS，另含 8 个聊天模型，合计 64 条；能力 14/15 的 6 条不列出（`src/models.mjs`）。
 
 尺寸别名：`R6`=`21:9,16:9,4:3,1:1,3:4,9:16`；`R5`=`16:9,4:3,1:1,3:4,9:16`；`R4`=`16:9,1:1,9:16`。
 
@@ -169,7 +169,7 @@
 | `qzqubc4q6c` | 苏宝 v6 wild | 14 | disabled | `suno-v6-wild` |
 | `vr03vp8kpk` | 苏宝 v6 pro | 14 | disabled | `suno-v6-pro` |
 
-能力 12/106 是 OpenAI TTS 形状，走 `/v1/audio/speech`；14（音色克隆/苏宝音乐）与 15（音乐生成）不是 `{model,input,voice}` 形状，插件标 `disabled`。音频模型的 `aspect_ratios`/`durations`/`quality_options` 都为空，可调参数在 `options.fields`：`range`（语速 -50..100、音调 -100..100）、`option`（采样率、格式）、`json`（`voice` 音色清单、`emotion` 语气词）。`p9n5s51633` 实测有 10 个字段、50 项音色、22 项语气词。**[实测]**
+能力 12/106 是 OpenAI TTS 形状，走 `/v1/audio/speech`；14（音色克隆/苏宝音乐）与 15（音乐生成）不是 `{model,input,voice}` 形状，宿主也没有对应输出类型，插件不列出这 6 条。音频模型的 `aspect_ratios`/`durations`/`quality_options` 都为空，可调参数在 `options.fields`：`range`（语速 -50..100、音调 -100..100）、`option`（采样率、格式）、`json`（`voice` 音色清单、`emotion` 语气词）。`p9n5s51633` 实测有 10 个字段、50 项音色、22 项语气词。**[实测]**
 
 ### 3.4 额外能力码与默认模型
 

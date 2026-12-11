@@ -20,12 +20,13 @@
 
 ## 模型与计费
 
-目录共 70 条：8 聊天 + 24 图像 + 30 视频 + 8 音频（`src/models.mjs`）。
+目录共 64 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS（`src/models.mjs`）。
 
 - 聊天目录：`GET /api/wuji/desktopModels`。
 - 任务目录：`TaskTrafficOrchestrator/GetTaskModelList`；图像能力 1/2，视频能力 4/5/6/16/19/101（`docs/reverse/workrally/task-models.md` §3）。
-- 音频：能力 12/106 是 TTS，2 个可用（`p9n5s51633`、`zquqqkc036`），走 `/v1/audio/speech`。
-- 6 个音频模型标 `disabled`：能力 14（音色克隆、苏宝音乐）与 15（音乐生成）。它们不是 `/v1/audio/speech` 的 `{model,input,voice}` 形状，宿主按 disabled 隐藏。
+- 音频：只列能力 12/106 的文字转语音，2 个可用（`p9n5s51633`、`zquqqkc036`），走 `/v1/audio/speech`。
+- 能力 14（音色克隆、苏宝音乐）与 15（音乐生成）的 6 个模型不列出：`/v1/audio/speech` 只接文字转语音，宿主没有音色克隆与音乐生成的输出类型，无法表示。
+- 名称：依次取 `web_show_name`、`name`、`en_name`、描述首句。候选名称等于 id 时，只有 id 不可读（小写字母数字裸串 ≥6 位或纯数字）才跳过；`MiniMax-M4` 这类含连字符或大写的可读 id 直接当名称，不打 `tag`。全部候选不可用且 id 不可读时才保留 id 并加 `tag: "未命名"`（`src/models.mjs` 的 `isOpaqueId` 与 `modelNameOf`）。
 - 输出上限按实测：`doubao-seed-2-0-lite-260428` 写 33115（`src/models.mjs` 的 `MEASURED_OUTPUT_TOKENS`）。
 - 视觉按实测：`hy4` 写 true，`minimax-m3-external` 写 false。
 - 计费：积分计费，无倍率；额度窗口单位为「积分」。
@@ -40,6 +41,7 @@
 - `glm-5.3-external` 输出上限 32000 是保守值，未实测到 128K。
 - 参考图以 data URL 直传 `graph_input`，未经上游验证；桌面端先传 COS 再发 `asset://`，直传是否被接受未知。
 - 宿主不轮询视频。插件在 `POST /v1/videos` 立即返回 `status: queued`。
+- 视频模型在供应商编辑器里只显示 id。插件条目带 `name`，但宿主没有视频名称表（`filmNames`），界面上看不到名称。这是宿主限制（`docs/parity.md`）。
 - 本机导入三端：Windows DPAPI/AES-256-GCM、macOS Keychain/AES-128-CBC、Linux secret-tool/AES-128-CBC；其它平台返回明确失败项。
 - 附件：图片走 `image_url`；非图片由宿主拍平成文本，插件拿不到文件内容。
 - 通用代理只放行 `/api/llmproxy/`、`/zenstudio/api/`、`/zenvfx/api/`，其它路径返回 400。

@@ -39,7 +39,7 @@ export async function exportAccounts({ pluginAuthPath, now = Date.now(), downloa
   const accounts = {}
   for (const [key, value] of Object.entries(store)) {
     if (!belongsTo(provider, key) || !value || typeof value !== "object") continue
-    accounts[String(value.accountId || key)] = value
+    accounts[String(value.uid || value.accountId || key)] = value
   }
   const count = Object.keys(accounts).length
   if (count === 0) return { message: `没有可导出的 ${provider} 账号` }

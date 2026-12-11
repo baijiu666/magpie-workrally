@@ -13,6 +13,7 @@ const DESKTOP_CATALOG = JSON.parse(readFileSync(new URL("./fixtures/desktop-mode
 
 const IMAGE_CAPABILITIES = new Set([1, 2])
 const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
+const SPEECH_CAPABILITIES = new Set([12, 106])
 const ORIGINAL_FETCH = globalThis.fetch
 
 afterEach(() => {
@@ -189,21 +190,25 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
     const capabilities = (row.capabilities ?? []).map(Number)
     if (capabilities.some((value) => IMAGE_CAPABILITIES.has(value))) return "image"
     if (capabilities.some((value) => VIDEO_CAPABILITIES.has(value))) return "video"
-    return "audio"
+    if (capabilities.some((value) => SPEECH_CAPABILITIES.has(value))) return "speech"
+    return null
   }
 
   for (let index = 0; index < CASE_COUNT; index += 1) {
     const taskSubset = taskRows.filter(() => random() < 0.6)
-    const expected = { image: 0, video: 0, audio: 0 }
-    for (const row of taskSubset) expected[categoryOf(row)] += 1
+    const expected = { image: 0, video: 0, speech: 0 }
+    for (const row of taskSubset) {
+      const category = categoryOf(row)
+      if (category) expected[category] += 1
+    }
 
     const taskEntries = taskSubset.map(modelsInternal.taskModelEntry).filter(Boolean)
-    assert.equal(taskEntries.length, expected.image + expected.video + expected.audio, `case ${index}: 任务条目数不守恒`)
+    assert.equal(taskEntries.length, expected.image + expected.video + expected.speech, `case ${index}: 任务条目数不守恒`)
 
     const output = [...chatEntries, ...taskEntries]
     assert.equal(
       output.length,
-      8 + expected.image + expected.video + expected.audio,
+      8 + expected.image + expected.video + expected.speech,
       `case ${index}: 总条数不守恒`,
     )
     assert.equal(
@@ -218,7 +223,7 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
     )
     assert.equal(
       output.filter((entry) => entry.capabilities.output.audio === true).length,
-      expected.audio,
+      expected.speech,
       `case ${index}: 音频条数不守恒`,
     )
 
@@ -227,7 +232,57 @@ test("模型构造总数守恒，每条恰好一个主输出类型", () => {
         .filter(([, enabled]) => enabled === true)
         .map(([kind]) => kind)
       assert.equal(primaryOutputs.length, 1, `case ${index}: ${entry.id} 主输出类型不唯一：${primaryOutputs.join("、")}`)
+      assert.ok(entry.name.trim().length > 0, `case ${index}: ${entry.id} 名称为空`)
+      if ("tag" in entry) {
+        assert.equal(entry.tag, modelsInternal.unnamedTag, `case ${index}: ${entry.id} 出现未知 tag`)
+        assert.equal(modelsInternal.isOpaqueId(entry.id), true, `case ${index}: 可读 id ${entry.id} 被标未命名`)
+        assert.equal(entry.name, entry.id, `case ${index}: ${entry.id} 有名称却带未命名 tag`)
+      }
     }
+  }
+})
+
+test("名称永远非空：不可读 id 无候选时带未命名 tag，可读 id 不带 tag", () => {
+  const random = makeRandom(24680)
+  const ALPHABET = "abcdefghijklmnopqrstuvwxyz0123456789-_."
+  const HEX_ALPHABET = "0123456789abcdefABCDEF"
+  const randomWordId = () => {
+    let id = pick(random, "abcdefghijklmnopqrstuvwxyz")
+    const length = randomInteger(random, 0, 15)
+    for (let index = 0; index < length; index += 1) id += pick(random, ALPHABET)
+    return id
+  }
+  const randomHexId = () => {
+    const length = randomInteger(random, 6, 12)
+    let id = ""
+    for (let index = 0; index < length; index += 1) id += pick(random, HEX_ALPHABET)
+    return id
+  }
+  const randomDigitId = () => {
+    const length = randomInteger(random, 1, 9)
+    let id = ""
+    for (let index = 0; index < length; index += 1) id += pick(random, "0123456789")
+    return id
+  }
+  const randomId = () => pick(random, [randomWordId, randomHexId, randomDigitId])()
+
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const id = randomId()
+    const nameChoices = [undefined, null, "", "   ", id, `${id} `, "显示名", "  显示名  ", "第一句。第二句"]
+    const row = {
+      id,
+      web_show_name: pick(random, nameChoices),
+      name: pick(random, nameChoices),
+      en_name: pick(random, nameChoices),
+      描述: pick(random, nameChoices),
+      contextLength: 1000,
+      maxOutputTokens: 100,
+    }
+    const entry = modelsInternal.chatModelEntry(row)
+    const mustTag = modelsInternal.isOpaqueId(id) && entry.name === id
+    assert.ok(entry.name.trim().length > 0, `case ${index}: 名称为空`)
+    assert.equal("tag" in entry, mustTag, `case ${index}: ${id} 的 tag 与判据不一致（名称 ${entry.name}）`)
+    if (mustTag) assert.equal(entry.tag, modelsInternal.unnamedTag, `case ${index}: 未知 tag`)
   }
 })
 

@@ -1,6 +1,6 @@
 import test from "node:test"
 import assert from "node:assert/strict"
-import { mkdtempSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -8,6 +8,7 @@ import { _internal, awaitLogin, importAccounts, importFromLocal, methods } from 
 import { clientDirectory, provider } from "../src/manifest.mjs"
 
 const BROWSER_NAME_PATTERN = /chrome|chromium|edge|quark|夸克|360|safari/i
+const ACCOUNT_FIXTURE = JSON.parse(readFileSync(new URL("./fixtures/account.raw.json", import.meta.url), "utf8"))
 
 test("登录方式有两项且顺序固定", () => {
   assert.equal(methods.length, 2)
@@ -38,7 +39,7 @@ test("本机导入无输入框，keyless 且带 authorize", () => {
 })
 
 test("本机导入 authorize 返回单个结果对象，不是数组", async () => {
-  const fakeAccount = { type: "success", cookie: "koa:sess=a; zaccesstoken=b", accountId: "u:c", uid: "u", corpId: "c", name: "甲" }
+  const fakeAccount = { type: "success", cookie: "koa:sess=a; zaccesstoken=b", accountId: "甲", uid: "u:c", corpId: "c", name: "甲" }
   let receivedSignal
   const injected = _internal.createLoginMethods({
     importLocal: async ({ signal } = {}) => {
@@ -163,5 +164,140 @@ test("auth.import 接受导出账号 JSON 返回数组", async () => {
   assert.equal(Array.isArray(results), true)
   assert.equal(results.length, 1)
   assert.equal(results[0].type, "success")
-  assert.equal(results[0].accountId, "u1:c1")
+  assert.equal(results[0].accountId, "甲")
+  assert.equal(results[0].uid, "u1:c1")
+})
+
+function withUserResponse(payload, run) {
+  return withStubFetch(
+    () => new Response(JSON.stringify(payload), { status: 200, headers: { "content-type": "application/json" } }),
+    run,
+  )
+}
+
+test("账号卡片用昵称，uid 是账号 id:企业 id", async () => {
+  const [account] = await withUserResponse(ACCOUNT_FIXTURE, () => importAccounts(["koa:sess=a; zaccesstoken=b"]))
+  assert.equal(account.type, "success")
+  assert.equal(account.accountId, "baijiu")
+  assert.equal(account.name, "baijiu")
+  assert.equal(account.corpId, "3wmxy08kjt7tku6h5ne47pg")
+  assert.equal(account.uid, "01em80qfviehwsohoben39q:3wmxy08kjt7tku6h5ne47pg")
+  assert.equal(account.uid.includes(":"), true)
+  assert.notEqual(account.accountId, account.uid)
+})
+
+test("昵称缺失时 accountId 取稳定 id 前 8 位，不是完整 uid:corpId", async () => {
+  const payload = {
+    code: 0,
+    userInfo: { corp: { id: "corpidentifier", self: { id: "memberidentifier", name: "" }, name: "" } },
+  }
+  const [account] = await withUserResponse(payload, () => importAccounts(["koa:sess=a; zaccesstoken=b"]))
+  assert.equal(account.accountId, "memberid")
+  assert.equal(account.accountId.length, 8)
+  assert.equal(account.uid, "memberidentifier:corpidentifier")
+})
+
+test("昵称优先级：corp.self.name 先于顶层 self.name 与 profile.nickname", async () => {
+  const payload = {
+    code: 0,
+    userInfo: {
+      corp: { id: "c1", name: "企业名", self: { id: "u1", name: "企业成员名" } },
+      self: { name: "顶层用户名" },
+      profile: { nickname: "个人昵称" },
+    },
+  }
+  const [account] = await withUserResponse(payload, () => importAccounts(["koa:sess=a; zaccesstoken=b"]))
+  assert.equal(account.accountId, "企业成员名")
+  assert.equal(account.uid, "u1:c1")
+})
+
+const LOCKED_COOKIE_DATABASE = "C:\\ProgramData\\WorkRally\\Network\\Cookies"
+
+function busyError() {
+  return Object.assign(new Error("EBUSY: resource busy or locked, open"), { code: "EBUSY" })
+}
+
+function cookieRowsOf(name) {
+  return [{ host_key: "workrally.qq.com", name, encrypted_hex: "763130", value: "" }]
+}
+
+test("原库被客户端占用（EBUSY）时直读后续方式取到数据，不做复制", async () => {
+  let copied = false
+  const values = await _internal.readCookieValues({
+    cookieDatabase: LOCKED_COOKIE_DATABASE,
+    decryptValue: () => "session-value",
+    readers: [
+      { id: "bun:sqlite", label: "bun:sqlite 只读打开", query: async () => { throw busyError() } },
+      { id: "node:sqlite", label: "node:sqlite 只读打开", query: async () => cookieRowsOf("koa:sess") },
+      { id: "sqlite3", label: "sqlite3 命令行只读查询", query: async () => { throw busyError() } },
+    ],
+    copyDatabase: () => {
+      copied = true
+      throw busyError()
+    },
+  })
+  assert.equal(copied, false)
+  assert.equal(values.get("koa:sess"), "session-value")
+})
+
+test("所有直读方式都 EBUSY 时用内存复制副本读到数据，并删除临时目录", async () => {
+  const temporaryDirectory = mkdtempSync(join(tmpdir(), "magpie-workrally-copy-"))
+  const copiedDatabase = join(temporaryDirectory, "Cookies")
+  const readers = [
+    {
+      id: "bun:sqlite",
+      label: "bun:sqlite 只读打开",
+      query: async (file) => {
+        if (file !== copiedDatabase) throw busyError()
+        return cookieRowsOf("koa:sess")
+      },
+    },
+    {
+      id: "node:sqlite",
+      label: "node:sqlite 只读打开",
+      query: async (file) => {
+        if (file !== copiedDatabase) throw busyError()
+        return cookieRowsOf("koa:sess")
+      },
+    },
+    { id: "sqlite3", label: "sqlite3 命令行只读查询", query: async () => { throw busyError() } },
+  ]
+  const values = await _internal.readCookieValues({
+    cookieDatabase: LOCKED_COOKIE_DATABASE,
+    decryptValue: () => "copied-value",
+    readers,
+    copyDatabase: (file) => {
+      assert.equal(file, LOCKED_COOKIE_DATABASE)
+      return temporaryDirectory
+    },
+  })
+  assert.equal(values.get("koa:sess"), "copied-value")
+  assert.equal(existsSync(temporaryDirectory), false)
+})
+
+test("四种读取方式全失败时报错含客户端关闭后重试并列出已尝试方式", async () => {
+  await assert.rejects(
+    () =>
+      _internal.readCookieValues({
+        cookieDatabase: LOCKED_COOKIE_DATABASE,
+        decryptValue: () => "unused",
+        readers: [
+          { id: "bun:sqlite", label: "bun:sqlite 只读打开", query: async () => { throw busyError() } },
+          { id: "node:sqlite", label: "node:sqlite 只读打开", query: async () => { throw busyError() } },
+          { id: "sqlite3", label: "sqlite3 命令行只读查询", query: async () => { throw busyError() } },
+        ],
+        copyDatabase: () => {
+          throw busyError()
+        },
+      }),
+    (error) => {
+      assert.equal(error.code, "sqlite_locked")
+      assert.equal(error.message.includes(`${provider.name} 客户端关闭后重试`), true, error.message)
+      for (const label of ["bun:sqlite 只读打开", "node:sqlite 只读打开", "sqlite3 命令行只读查询", "内存复制副本"]) {
+        assert.equal(error.message.includes(label), true, `缺少 ${label}：${error.message}`)
+      }
+      assert.equal(error.message.includes("EBUSY"), true, error.message)
+      return true
+    },
+  )
 })

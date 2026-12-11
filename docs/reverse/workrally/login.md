@@ -167,3 +167,40 @@
 | `%APPDATA%\WorkRally\Cookies` | 实际在 `%APPDATA%\WorkRally\Network\Cookies`（Chromium 新版布局） | 本机目录实测 |
 | 「登录成功 = 某接口 200」 | 判据是 body `code===0`；未登录时 `/zenstudio/api/user` 也是 HTTP 200 | curl 实测 + main.js:1857 响应拦截器 |
 | `weknora_*` 属「知识库子系统单独登录」 | BFF 模式下 token 就是 `"bff"`，不是凭据；真实鉴权是主 Cookie | main.js:1883:4575、1883:7705 |
+
+## 11. 账号字段映射（实现口径）
+
+证据：`GET /zenstudio/api/user` 的 `data.userInfo.corp.self` 同时带 `id` 与 `name`。本机实测 `id=01em80qfviehwsohoben39q`、`name=baijiu`（`D:\AI\magpie\workrally-reverse\live\account.raw.json`）；`data.userInfo.profile.nickname` 同为 `baijiu`，但 `corp.self` 与 `profile` 属同一人的两个视图 [实证]。
+
+| 宿主字段 | 取值来源 | 本机实测 |
+|---|---|---|
+| `accountId`（卡片标题） | `userInfo.corp.self.name`，缺省依次 `userInfo.self.name` → `corp.name` → `userInfo.profile.nickname`；全部缺失时取稳定 id 前 8 位 | `baijiu` |
+| `uid`（去重 / 改名识别） | 有账号 id 与企业 id 时 `<userInfo.corp.self.id>:<corp.id>`，否则取有的那个 | `01em80qfviehwsohoben39q:3wmxy08kjt7tku6h5ne47pg` |
+| `corpId` | `userInfo.corp.id` | `3wmxy08kjt7tku6h5ne47pg` |
+
+宿主语义（`internal/plugin/host.js`）：`whoOf`（约 1504 行）取 `accountId` 当账号卡片标题；`uidOf`（约 1519 行）取 `uid` 做同一账号的去重与改名识别（`renamedBy`，约 1523 行）。因此 `accountId` 必须放人能读的昵称，`uid` 必须放厂商稳定 id。
+
+结论：`accountId` = 昵称（本机 `baijiu`）；`uid` = `<账号 id>:<企业 id>`；昵称缺失时 `accountId` 取稳定 id 前 8 位，不是完整 `uid:corpId`。`importFromLocal`、`auth.import`、`methods[1].authorize` 三条路径都经同一个 `accountOf()`，返回同一形状。
+
+迁移注意：旧版把 `accountId` 写成 `uid:corpId`、`uid` 只存账号 id。宿主 `renamedBy` 要求新旧 `uid` 相等且其中一个 `accountId` 等于该 `uid`，这一对旧值不满足，所以旧账号行不会被自动改名：改版后第一次导入会多出一行。处理方式是一次性登出旧行再导入（`magpie plugin logout workrally` 后重新导入），之后卡片按昵称显示，重登按 `uid` 去重。
+
+范围：每条渠道的昵称与 id 字段路径不同，以上只对 WorkRally 成立，不要当成通用结论。
+
+## 12. Cookie 库读取顺序与客户端占用（实测）
+
+实现：`src/login.mjs` 的 `readCookieValues()` 按顺序尝试，任一步成功即返回；第 1–3 步直接读原库，第 4 步才建临时副本。
+
+| 步 | 方式 | 调用 | 原库可读时 | 客户端占用中（2026-12-11 实测） |
+|---|---|---|---|---|
+| 1 | `bun:sqlite` 只读直开 | `new Database(path, { readonly: true })` | 读到 8 行，2 ms | `SQLITE_CANTOPEN` |
+| 2 | `node:sqlite` 只读直开 | `new DatabaseSync(path, { readOnly: true })` | 读到 8 行 | Bun 宿主 `ERR_UNKNOWN_BUILTIN_MODULE`；node 同样 `unable to open database file` |
+| 3 | `sqlite3` CLI | `sqlite3 -json "file:///…?mode=ro" "<COOKIE_QUERY>"` | 读到 8 行 | `unable to open database file` |
+| 4 | 内存复制兜底 | `readFileSync(path)` 写临时目录，再用第 1–2 步打开副本 | 不需要 | `EBUSY` |
+
+「原库可读时」列的读数是同等表结构的本地库（8 行）实测：真库在验证期间始终被客户端占用，取不到真实行数，Bun/node/sqlite3 三条只读路径能不能读真库只验证到「未占用时能读同构库」这一层。
+
+约束：原库始终只读打开，不删 `-wal`/`-journal`，不关闭客户端。临时副本在 `finally` 删除。四条全失败时返回的错误文案列出已尝试的四条方式，并提示「请在 WorkRally 客户端关闭后重试，或改用浏览器登录」。
+
+客户端占用实测：`fs.openSync(path, "r")` 得 `EBUSY`；PowerShell `[IO.File]::Open` 分别用 `FileShare.Read`、`ReadWrite`、`ReadWriteDelete` 三种共享模式打开全部失败，报「正由另一进程使用」，即占用方 `dwShareMode` 不给读；Restart Manager（`RmGetList`）给出占用进程 `WorkRally.exe` PID 19688。结论：WorkRally 运行期间 Chromium 独占该文件，四种读法都读不到，与宿主是不是 Bun 无关；只读直开只有在客户端未占用时才成立。
+
+`bun:sqlite` 的构造选项名是 `readonly`，`node:sqlite` 是 `readOnly`；Bun 1.3.14 与宿主 1.4.5 的 `bun:sqlite` 都只导出 `Database`（没有 `DatabaseSync`），实现优先 `Database` +`{readonly:true}`，只有取不到时才用 `DatabaseSync` +`{readOnly:true}`；`Database` 传 `{readonly:true}` 后写入会报 `attempt to write a readonly database`，确认是只读。Bun 的 `Database` 传空选项对象 `{}` 会报 `SQLITE_MISUSE`，所以只传 `{ readonly: true }`。宿主自带的 Bun 是 1.4.5，`node:sqlite` 在那里存在，所以第 2 步在宿主里也会被执行到（同样被占用挡住）。

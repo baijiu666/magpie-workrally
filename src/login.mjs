@@ -1,8 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { createDecipheriv, createHash, pbkdf2Sync } from "node:crypto"
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs"
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { join } from "node:path"
+import { pathToFileURL } from "node:url"
 import { findChromiumBrowser, launchChromiumLoginWindow, openDevToolsConnection, waitForCondition } from "./browser-runtime.mjs"
 import { ERROR_TEXT, RallyError, cookieHeader, parseObjectOrNull, request, sanitizeText } from "./http.mjs"
 import { SERVER, clientDirectory, cookieHost, provider, providerId } from "./manifest.mjs"
@@ -137,7 +138,8 @@ function cookieStringOf(cookies) {
 
 function accountNameOf(userInfo) {
   const corp = userInfo?.corp ?? {}
-  const candidates = [userInfo?.self?.name, corp?.self?.name, corp?.name]
+  const profile = userInfo?.profile ?? {}
+  const candidates = [corp?.self?.name, userInfo?.self?.name, corp?.name, profile?.nickname]
   for (const candidate of candidates) {
     const text = String(candidate ?? "").trim()
     if (text) return text
@@ -149,12 +151,12 @@ function accountOf(payload, cookie) {
   const userInfo = payload?.userInfo ?? payload?.data?.userInfo
   if (!userInfo || typeof userInfo !== "object") return null
   const corp = userInfo.corp ?? {}
-  const uid = String(userInfo?.self?.id ?? corp?.self?.id ?? userInfo?.profile?.uid ?? "").trim()
+  const vendorUid = String(userInfo?.self?.id ?? corp?.self?.id ?? userInfo?.profile?.uid ?? "").trim()
   const corpId = String(corp?.id ?? "").trim()
-  if (!uid && !corpId) return null
-  const name = accountNameOf(userInfo) || (uid || corpId).slice(0, 8)
-  const accountId = uid && corpId ? `${uid}:${corpId}` : uid || corpId
-  return { type: "success", cookie, access: cookie, refresh: "", expires: 0, accountId, uid, corpId, name }
+  if (!vendorUid && !corpId) return null
+  const stableId = vendorUid && corpId ? `${vendorUid}:${corpId}` : vendorUid || corpId
+  const name = accountNameOf(userInfo) || stableId.slice(0, 8)
+  return { type: "success", cookie, access: cookie, refresh: "", expires: 0, accountId: name, uid: stableId, corpId, name }
 }
 
 async function readAccount({ cookie, signal }) {
@@ -319,44 +321,117 @@ function linuxSafeStoragePassword() {
 
 const COOKIE_QUERY = `SELECT host_key, name, hex(encrypted_value) AS encrypted_hex, value FROM cookies WHERE host_key LIKE '%${COOKIE_HOST}%'`
 
-async function queryCookieRows(databaseFile) {
-  let sqliteError
-  try {
-    const { DatabaseSync } = await import("node:sqlite")
-    const database = new DatabaseSync(databaseFile, { readOnly: true })
-    try {
-      return database.prepare(COOKIE_QUERY).all()
-    } finally {
-      database.close()
-    }
-  } catch (error) {
-    sqliteError = error
-  }
-  try {
-    const output = execFileSync(process.platform === "win32" ? "sqlite3.exe" : "sqlite3", ["-json", databaseFile, COOKIE_QUERY], {
-      encoding: "utf8",
-      timeout: 20_000,
-      windowsHide: true,
-    })
-    const rows = JSON.parse(output || "[]")
-    return Array.isArray(rows) ? rows : []
-  } catch {
-    throw new RallyError(
-      `无法读取 ${provider.name} Cookie 数据库：${sanitizeText(sqliteError?.message ?? sqliteError)}；请改用浏览器登录`,
-      { status: 400, code: "sqlite_unavailable" },
-    )
+const SQLITE_DRIVER_IDS = Object.freeze(["bun:sqlite", "node:sqlite"])
+const COOKIE_READ_ATTEMPT_LIMIT = 160
+
+function bunSqliteReader() {
+  return {
+    id: "bun:sqlite",
+    label: "bun:sqlite 只读打开",
+    async query(databaseFile) {
+      const sqlite = await import("bun:sqlite")
+      const driver = typeof sqlite.Database === "function"
+        ? { Open: sqlite.Database, options: { readonly: true } }
+        : { Open: sqlite.DatabaseSync, options: { readOnly: true } }
+      if (typeof driver.Open !== "function") throw new Error("bun:sqlite 没有可用的数据库构造函数")
+      const database = new driver.Open(databaseFile, driver.options)
+      try {
+        return database.prepare(COOKIE_QUERY).all()
+      } finally {
+        database.close()
+      }
+    },
   }
 }
 
-async function readCookieValues({ cookieDatabase, decryptValue }) {
+function nodeSqliteReader() {
+  return {
+    id: "node:sqlite",
+    label: "node:sqlite 只读打开",
+    async query(databaseFile) {
+      const { DatabaseSync } = await import("node:sqlite")
+      const database = new DatabaseSync(databaseFile, { readOnly: true })
+      try {
+        return database.prepare(COOKIE_QUERY).all()
+      } finally {
+        database.close()
+      }
+    },
+  }
+}
+
+function sqlite3CliReader() {
+  return {
+    id: "sqlite3",
+    label: "sqlite3 命令行只读查询",
+    async query(databaseFile) {
+      const location = `${pathToFileURL(databaseFile).href}?mode=ro`
+      const output = execFileSync(process.platform === "win32" ? "sqlite3.exe" : "sqlite3", ["-json", location, COOKIE_QUERY], {
+        encoding: "utf8",
+        timeout: 20_000,
+        windowsHide: true,
+      })
+      const text = String(output ?? "").trim()
+      if (!text) return []
+      const rows = JSON.parse(text)
+      return Array.isArray(rows) ? rows : []
+    },
+  }
+}
+
+export function defaultSqliteReaders() {
+  return [bunSqliteReader(), nodeSqliteReader(), sqlite3CliReader()]
+}
+
+function copyCookieDatabaseToTemp(cookieDatabase) {
   const temporaryDirectory = mkdtempSync(join(tmpdir(), "magpie-workrally-cookies-"))
   try {
-    const copiedDatabase = join(temporaryDirectory, "Cookies")
-    for (const suffix of ["", "-journal", "-wal", "-shm"]) {
-      const source = `${cookieDatabase}${suffix}`
-      if (existsSync(source)) copyFileSync(source, `${copiedDatabase}${suffix}`)
+    writeFileSync(join(temporaryDirectory, "Cookies"), readFileSync(cookieDatabase))
+    return temporaryDirectory
+  } catch (error) {
+    rmSync(temporaryDirectory, { recursive: true, force: true })
+    throw error
+  }
+}
+
+async function queryThroughReaders(readers, databaseFile) {
+  const failures = []
+  for (const reader of readers) {
+    try {
+      return { rows: await reader.query(databaseFile), failures }
+    } catch (error) {
+      failures.push(`${reader.label}：${sanitizeText(error?.message ?? error, COOKIE_READ_ATTEMPT_LIMIT)}`)
     }
-    const rows = await queryCookieRows(copiedDatabase)
+  }
+  return { rows: null, failures }
+}
+
+export async function readCookieValues({ cookieDatabase, decryptValue, readers = defaultSqliteReaders(), copyDatabase = copyCookieDatabaseToTemp } = {}) {
+  const failures = []
+  const direct = await queryThroughReaders(readers, cookieDatabase)
+  let rows = direct.rows
+  failures.push(...direct.failures)
+  let temporaryDirectory = ""
+  try {
+    if (!rows) {
+      try {
+        temporaryDirectory = copyDatabase(cookieDatabase)
+        const copied = await queryThroughReaders(
+          readers.filter((reader) => SQLITE_DRIVER_IDS.includes(reader.id)),
+          join(temporaryDirectory, "Cookies"),
+        )
+        rows = copied.rows
+        failures.push(...copied.failures)
+      } catch (error) {
+        failures.push(`内存复制副本：${sanitizeText(error?.message ?? error, COOKIE_READ_ATTEMPT_LIMIT)}`)
+      }
+    }
+    if (!rows) {
+      throw new RallyError(
+        `无法读取 ${provider.name} 的 Cookie 数据库 ${cookieDatabase}。已尝试 bun:sqlite 只读打开、node:sqlite 只读打开、sqlite3 命令行只读查询、内存复制副本读取。请在 ${provider.name} 客户端关闭后重试，或改用浏览器登录。原因：${failures.join("；")}`,
+        { status: 400, code: "sqlite_locked" },
+      )
+    }
     const values = new Map()
     for (const row of rows) {
       if (!String(row?.host_key ?? "").toLowerCase().includes(COOKIE_HOST)) continue
@@ -370,7 +445,7 @@ async function readCookieValues({ cookieDatabase, decryptValue }) {
     }
     return values
   } finally {
-    rmSync(temporaryDirectory, { recursive: true, force: true })
+    if (temporaryDirectory) rmSync(temporaryDirectory, { recursive: true, force: true })
   }
 }
 
@@ -448,4 +523,4 @@ export async function importAccounts(texts, { signal } = {}) {
   return results
 }
 
-export const _internal = { probeWindow, loginCookieNames, isLoggedIn, createLoginMethods }
+export const _internal = { probeWindow, loginCookieNames, isLoggedIn, createLoginMethods, readCookieValues, defaultSqliteReaders }

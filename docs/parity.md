@@ -10,7 +10,9 @@
 | 历史与上下文 | 每轮全量 messages，客户端压缩（`main.js:4346:5000`） | 原样转发宿主 `messages` | 已对齐 |
 | 附件 | 图片走 `image_url`；文件拍平为文本（`kernel :48:5628`） | 图片透传；文件块由宿主拍平 | 宿主限制 |
 | thinking | delta `reasoning_content` 增量（`chat-protocol.md` §4） | SSE 原样转发（`src/chat.mjs`） | 已对齐 |
-| 模型目录 | 聊天目录 8 条（`models.md` §1）；任务目录 62 条（24 图像 + 30 视频 + 8 音频，`task-models.md` §3） | 共 70 条：8 聊天 + 24 图像 + 30 视频 + 8 音频（2 TTS + 6 disabled）（`src/models.mjs`） | 已对齐 |
+| 模型目录 | 聊天目录 8 条（`models.md` §1）；任务目录 62 条（24 图像 + 30 视频 + 8 音频，`task-models.md` §3） | 共 64 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS（`src/models.mjs`） | 已对齐 |
+| 音色克隆与音乐生成 | 任务目录另含能力 14（音色克隆、苏宝音乐）4 条与 15（音乐生成）2 条 | 不列出。`/v1/audio/speech` 只接文字转语音，宿主 `capabilities.output` 没有音色克隆与音乐生成类型，无法表示（`src/models.mjs`） | 宿主限制 |
+| 视频模型名称 | 客户端供应商编辑器显示模型名 | 条目带 `name`，但宿主供应商编辑器只显示 id；宿主没有视频名称表（filmNames），属宿主限制 | 宿主限制 |
 | 额度 | `total_quota`、`used_amount`、`reset_cycle`（`quota-tasks.md` A5） | 有总量给 `limit`/`amount`/`used`；`used_amount` 缺失不给 `used`；只有余额给 `balance`/`balanceText`；`span` 只挂在带 `limit` 的窗口（`src/quota.mjs`） | 已对齐 |
 | 错误与重试 | 401 信封 `code:"401"`、403 `code:"403"`、429 限流（`chat-protocol.md` §1） | 200 信封 401 映射 401 expired；402 映射 kept；不设插件重试（`src/http.mjs`） | 已对齐 |
 | 会话管理 | 新建、改名、关闭、置顶在客户端 | 插件不实现 | 宿主限制 |
@@ -21,7 +23,7 @@
 | 项 | 状态 | 证据 |
 |---|---|---|
 | 视频通道 | 已对齐：`POST /v1/videos` 返回 id；参考图→`reference_to_video`+304，首尾帧→`image_to_video`+303，其余→`image_to_video`+302；`GET /v1/videos/{id}` 查状态，`GET /v1/videos/{id}/content` 取字节；宿主不轮询（`host-video.md` §3、§6） | `src/tasks.mjs` |
-| 音频通道 | 已对齐：`POST /v1/audio/speech` 走 `text_to_audio`，2 个 TTS 可用，6 个能力 14/15 模型 disabled（`task-models.md` §3.3） | `src/tasks.mjs` 的 `speech`；`src/models.mjs` |
+| 音频通道 | 已对齐：`POST /v1/audio/speech` 走 `text_to_audio`，2 个 TTS 可用；能力 14/15 不列出（`task-models.md` §3.3） | `src/tasks.mjs` 的 `speech`；`src/models.mjs` |
 
 ## 性能基线
 

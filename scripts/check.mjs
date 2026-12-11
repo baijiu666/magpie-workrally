@@ -138,7 +138,7 @@ if (hooks?.auth) {
 const sources = []
 const walk = (dir) => {
   for (const item of readdirSync(dir, { withFileTypes: true })) {
-    if (["node_modules", ".git", "tests", "docs", "scripts"].includes(item.name)) continue
+    if (["node_modules", ".git", ".agents", "tests", "docs", "scripts"].includes(item.name)) continue
     const full = join(dir, item.name)
     if (item.isDirectory()) walk(full)
     else if (/\.(mjs|js|cjs)$/.test(item.name)) sources.push(full)
@@ -217,9 +217,14 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
     if (capabilities.some((value) => value === 1 || value === 2)) return false
     return capabilities.some((value) => [4, 5, 6, 16, 19, 101].includes(value))
   })
-  const audioRows = taskRows.filter((row) => {
+  const speechRows = taskRows.filter((row) => {
     const capabilities = (row.capabilities ?? []).map(Number)
-    return !capabilities.some((value) => [1, 2, 4, 5, 6, 16, 19, 101].includes(value))
+    if (capabilities.some((value) => [1, 2, 4, 5, 6, 16, 19, 101].includes(value))) return false
+    return capabilities.some((value) => [12, 106].includes(value))
+  })
+  const unlistedAudioRows = taskRows.filter((row) => {
+    const capabilities = (row.capabilities ?? []).map(Number)
+    return !capabilities.some((value) => [1, 2, 4, 5, 6, 16, 19, 101, 12, 106].includes(value))
   })
 
   expect(chatEntries.length === 8, "聊天模型 8 条", `实际 ${chatEntries.length}（docs/reverse/workrally/models.md §1.2）`)
@@ -231,17 +236,20 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
 
   expect(imageRows.length === 24, "图像模型 24 条", `实际 ${imageRows.length}（task-models.md §3.1）`)
   expect(videoRows.length === 30, "视频模型 30 条", `实际 ${videoRows.length}（task-models.md §3.2）`)
-  expect(audioRows.length === 8, "音频模型 8 条", `实际 ${audioRows.length}（task-models.md §3.3）`)
-  const audioEntries = audioRows.map(modelsModule._internal.taskModelEntry).filter(Boolean)
-  expect(audioEntries.length === 8, "音频模型产出 8 条条目", `实际 ${audioEntries.length}`)
-  expect(audioEntries.every((entry) => entry.capabilities?.output?.audio === true), "音频条目 output.audio 为 true", "宿主按能力路由")
-  const speechEntries = audioEntries.filter((entry) => entry.disabled !== true)
-  expect(speechEntries.length === 2, "TTS 可用 2 条", `实际 ${speechEntries.length}`)
+  expect(speechRows.length === 2, "TTS 模型 2 条", `实际 ${speechRows.length}（task-models.md §3.3）`)
+  expect(unlistedAudioRows.length === 6, "能力 14/15 音频条目 6 条不列出", `实际 ${unlistedAudioRows.length}`)
+  expect(
+    unlistedAudioRows.every((row) => modelsModule._internal.taskModelEntry(row) === null),
+    "能力 14/15 不产出条目",
+    "音色克隆与音乐生成没有宿主可表示的输出类型",
+  )
+  const speechEntries = speechRows.map(modelsModule._internal.taskModelEntry).filter(Boolean)
+  expect(speechEntries.length === 2, "TTS 产出 2 条条目", `实际 ${speechEntries.length}`)
+  expect(speechEntries.every((entry) => entry.capabilities?.output?.audio === true), "TTS 条目 output.audio 为 true", "宿主按能力路由")
   expect(speechEntries.every((entry) => entry.api?.url === "/v1/audio/speech"), "TTS 条目走 /v1/audio/speech", "能力 12/106")
-  expect(audioEntries.filter((entry) => entry.disabled === true).length === 6, "disabled 音频 6 条", "能力 14/15 不是 speech 形状")
 
-  const expectedTotal = chatEntries.length + imageRows.length + videoRows.length + audioRows.length
-  expect(expectedTotal === 70, "provider.models 总数 70", `实际 ${expectedTotal}（8 聊天 + 24 图像 + 30 视频 + 8 音频）`)
+  const expectedTotal = chatEntries.length + imageRows.length + videoRows.length + speechRows.length
+  expect(expectedTotal === 64, "provider.models 总数 64", `实际 ${expectedTotal}（8 聊天 + 24 图像 + 30 视频 + 2 TTS）`)
 
   const originalFetch = globalThis.fetch
   globalThis.fetch = async (input, init = {}) => {
@@ -262,20 +270,37 @@ if (existsSync(desktopFixture) && existsSync(taskFixture)) {
     const misalignedKeys = builtKeys.filter((key) => built[key].id !== key)
     const indexKeys = builtKeys.filter((key) => /^\d+$/.test(key))
     expect(!Array.isArray(built), "运行时模型目录是以 id 为键的对象", "宿主按 Object.entries 取键，数组下标会顶掉真实 id")
-    expect(builtKeys.length === 70, "运行时模型目录 70 条", `实际 ${builtKeys.length}`)
+    expect(builtKeys.length === 64, "运行时模型目录 64 条", `实际 ${builtKeys.length}`)
     expect(misalignedKeys.length === 0, "运行时模型键等于条目 id", `不一致：${misalignedKeys.slice(0, 5).join("、")}`)
     expect(indexKeys.length === 0, "运行时模型键不含纯数字下标", `命中：${indexKeys.slice(0, 5).join("、")}`)
     expect(builtModels.filter((entry) => entry.capabilities.output.image === true).length === 24, "运行时图像模型 24 条", "见 task-models.md §3.1")
     expect(builtModels.filter((entry) => entry.capabilities.output.video === true).length === 30, "运行时视频模型 30 条", "见 task-models.md §3.2")
-    expect(builtModels.filter((entry) => entry.capabilities.output.audio === true).length === 8, "运行时音频模型 8 条", "见 task-models.md §3.3")
-    expect(builtModels.filter((entry) => entry.disabled === true).length === 6, "运行时 disabled 模型 6 条", "能力 14/15")
+    expect(builtModels.filter((entry) => entry.capabilities.output.audio === true).length === 2, "运行时音频模型 2 条", "见 task-models.md §3.3")
+    expect(builtModels.filter((entry) => entry.disabled === true).length === 0, "运行时无 disabled 模型", "能力 14/15 不列出")
+    const unnamedEntries = builtModels.filter((entry) => entry.tag === "未命名")
+    const unnamedReadableIds = unnamedEntries.filter((entry) => !modelsModule._internal.isOpaqueId(entry.id))
+    const missingTagIds = builtModels.filter(
+      (entry) => entry.name === entry.id && modelsModule._internal.isOpaqueId(entry.id) && entry.tag !== "未命名",
+    )
+    expect(
+      unnamedEntries.every((entry) => modelsModule._internal.isOpaqueId(entry.id)),
+      "未命名条目的 id 都满足 isOpaqueId",
+      `可读 id 被标未命名：${unnamedReadableIds.map((entry) => entry.id).slice(0, 5).join("、")}`,
+    )
+    expect(
+      missingTagIds.length === 0,
+      "不可读 id 无名称时带未命名 tag",
+      `缺少 tag：${missingTagIds.map((entry) => entry.id).slice(0, 5).join("、")}`,
+    )
+    expect(builtModels.every((entry) => typeof entry.name === "string" && entry.name.trim().length > 0), "运行时每条名称非空", "宿主按 name 显示")
+    expect(built["MiniMax-M4"]?.name === "MiniMax-M4" && built["MiniMax-M4"]?.tag === undefined, "MiniMax-M4 正常显示名称且无 tag", `实际：${built["MiniMax-M4"]?.name} / ${built["MiniMax-M4"]?.tag}`)
   } catch (error) {
     expect(false, "运行时模型目录可构建", String(error?.message ?? error))
   } finally {
     globalThis.fetch = originalFetch
   }
 
-  const totalModels = chatEntries.length + imageRows.length + videoRows.length + audioRows.length
+  const totalModels = chatEntries.length + imageRows.length + videoRows.length + speechRows.length
   for (const docName of ["docs/parity.md", "README.md"]) {
     const docPath = join(ROOT, ...docName.split("/"))
     const docText = existsSync(docPath) ? readFileSync(docPath, "utf8") : ""

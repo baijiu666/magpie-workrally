@@ -7,11 +7,11 @@ const IMAGE_GENERATION_URL = "/v1/images/generations"
 const VIDEO_GENERATION_URL = "/v1/videos"
 const AUDIO_SPEECH_URL = "/v1/audio/speech"
 const OPENAI_COMPATIBLE = "@ai-sdk/openai-compatible"
-const TASK_MODEL_CAPABILITIES = [1, 2, 4, 5, 6, 16, 19, 101, 12, 14, 15, 106]
+const TASK_MODEL_CAPABILITIES = [1, 2, 4, 5, 6, 16, 19, 101, 12, 106]
 const IMAGE_CAPABILITIES = new Set([1, 2])
 const VIDEO_CAPABILITIES = new Set([4, 5, 6, 16, 19, 101])
 const SPEECH_CAPABILITIES = new Set([12, 106])
-const UNSUPPORTED_AUDIO_CAPABILITIES = new Set([14, 15])
+const UNNAMED_TAG = "未命名"
 const RATE_BASE = 66.66
 const MIN_RATE = 0.01
 const TASK_MODEL_SERVICE = "TaskTrafficOrchestrator"
@@ -48,11 +48,39 @@ function toBooleanFlag(value) {
   return value === true || value === 1 || value === "true" || value === "1"
 }
 
-function displayNameOf(row, fallback) {
-  for (const candidate of [row?.web_show_name, row?.name]) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
+const BARE_TOKEN_ID = /^[0-9a-z]+$/
+const DIGIT_ONLY_ID = /^\d+$/
+const READABLE_ID_MARKER = /[-_.\sA-Z\u3400-\u9fff\uf900-\ufaff]/
+const BARE_TOKEN_MIN_LENGTH = 6
+
+function isOpaqueId(value) {
+  const text = String(value ?? "").trim()
+  if (!text || READABLE_ID_MARKER.test(text)) return false
+  if (!BARE_TOKEN_ID.test(text)) return false
+  return DIGIT_ONLY_ID.test(text) || text.length >= BARE_TOKEN_MIN_LENGTH
+}
+
+function firstSentence(text) {
+  const value = String(text ?? "").trim()
+  if (!value) return ""
+  return value.split(/[。！？!?\n]/)[0].trim()
+}
+
+function modelNameOf(row, id) {
+  const candidates = [
+    row?.web_show_name,
+    row?.name,
+    row?.en_name,
+    firstSentence(row?.描述 ?? row?.describe ?? row?.description),
+  ]
+  for (const candidate of candidates) {
+    if (typeof candidate !== "string") continue
+    const value = candidate.trim()
+    if (!value) continue
+    if (value === id && isOpaqueId(id)) continue
+    return { name: value }
   }
-  return fallback
+  return isOpaqueId(id) ? { name: id, tag: UNNAMED_TAG } : { name: id }
 }
 
 function pricingOf(rawPrice) {
@@ -69,9 +97,10 @@ function chatModelEntry(row) {
   const context = positiveInteger(row?.contextLength)
   const output = MEASURED_OUTPUT_TOKENS[id] ?? positiveInteger(row?.maxOutputTokens)
   const vision = MEASURED_VISION[id] ?? toBooleanFlag(row?.supportsImages)
+  const { name, tag } = modelNameOf(row, id)
   const entry = {
     id,
-    name: displayNameOf(row, id),
+    name,
     api: { id, url: CHAT_COMPLETION_URL, npm: OPENAI_COMPATIBLE },
     capabilities: {
       reasoning: toBooleanFlag(row?.supportsReasoning),
@@ -84,6 +113,7 @@ function chatModelEntry(row) {
   }
   if (context && output) entry.limit = { context, output }
   else entry.disabled = true
+  if (tag) entry.tag = tag
   return entry
 }
 
@@ -92,7 +122,7 @@ function capabilityNumbersOf(row) {
   return row.capabilities.map(Number).filter((value) => Number.isFinite(value))
 }
 
-function audioModelEntry(id, name, disabled) {
+function audioModelEntry(id, name) {
   return {
     id,
     name,
@@ -105,7 +135,6 @@ function audioModelEntry(id, name, disabled) {
       output: { audio: true, text: false },
     },
     modalities: { output: ["audio"] },
-    ...(disabled ? { disabled: true } : {}),
   }
 }
 
@@ -116,40 +145,39 @@ function taskModelEntry(row) {
   const isImage = capabilities.some((value) => IMAGE_CAPABILITIES.has(value))
   const isVideo = capabilities.some((value) => VIDEO_CAPABILITIES.has(value))
   const isSpeech = capabilities.some((value) => SPEECH_CAPABILITIES.has(value))
-  const isUnsupportedAudio = capabilities.some((value) => UNSUPPORTED_AUDIO_CAPABILITIES.has(value))
-  if (!isImage && !isVideo && !isSpeech && !isUnsupportedAudio) return null
-  const name = displayNameOf(row, id)
-  if (isImage) {
-    return {
-      id,
-      name,
-      api: { id, url: IMAGE_GENERATION_URL, npm: OPENAI_COMPATIBLE },
-      capabilities: {
-        reasoning: false,
-        toolcall: false,
-        attachment: false,
-        input: { text: true },
-        output: { image: true, text: false },
-      },
-      modalities: { output: ["image"] },
-    }
-  }
-  if (isVideo) {
-    return {
-      id,
-      name,
-      api: { id, url: VIDEO_GENERATION_URL, npm: OPENAI_COMPATIBLE },
-      capabilities: {
-        reasoning: false,
-        toolcall: false,
-        attachment: false,
-        input: { text: true },
-        output: { video: true, text: false },
-      },
-      modalities: { output: ["video"] },
-    }
-  }
-  return audioModelEntry(id, name, !isSpeech)
+  if (!isImage && !isVideo && !isSpeech) return null
+  const { name, tag } = modelNameOf(row, id)
+  const entry = isImage
+    ? {
+        id,
+        name,
+        api: { id, url: IMAGE_GENERATION_URL, npm: OPENAI_COMPATIBLE },
+        capabilities: {
+          reasoning: false,
+          toolcall: false,
+          attachment: false,
+          input: { text: true },
+          output: { image: true, text: false },
+        },
+        modalities: { output: ["image"] },
+      }
+    : isVideo
+      ? {
+          id,
+          name,
+          api: { id, url: VIDEO_GENERATION_URL, npm: OPENAI_COMPATIBLE },
+          capabilities: {
+            reasoning: false,
+            toolcall: false,
+            attachment: false,
+            input: { text: true },
+            output: { video: true, text: false },
+          },
+          modalities: { output: ["video"] },
+        }
+      : audioModelEntry(id, name)
+  if (tag) entry.tag = tag
+  return entry
 }
 
 function parseJson(text) {
@@ -212,12 +240,14 @@ export const _internal = {
   chatModelEntry,
   taskModelEntry,
   audioModelEntry,
+  isOpaqueId,
+  modelNameOf,
   modelsById,
   pricingOf,
   chatModelsPath: CHAT_MODELS_PATH,
   taskModelCapabilities: TASK_MODEL_CAPABILITIES,
   speechCapabilities: [...SPEECH_CAPABILITIES],
-  unsupportedAudioCapabilities: [...UNSUPPORTED_AUDIO_CAPABILITIES],
+  unnamedTag: UNNAMED_TAG,
   measuredOutputTokens: MEASURED_OUTPUT_TOKENS,
   measuredVision: MEASURED_VISION,
 }
