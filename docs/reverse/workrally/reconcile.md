@@ -135,7 +135,7 @@
 |---|---|---|
 | 能力 14（REFERENCETOAUDIO，音色克隆、苏宝音乐）与 15（TEXTTOMUSIC，音乐生成） | 6（`nt9j5tt6jl`、`2wty8lhla4`、`qzqubc4q6c`、`vr03vp8kpk`、`gz53r6xcxu`、`jtj5xffx6s`） | 宿主输出类型只有 `text`/`image`/`video`/`audio`/`embeddings`/`rerank`；`/v1/audio/speech` 只接 `{model,input,voice}`，这两类不是该形状（`task-models.md` §3.3、`captures/capabilities.tsv`） |
 | rerank 无模型 id | 不可枚举 | 上游单端点 `POST /api/embeddingproxy/rerank`，body 只有 `{query, documents}`，没有 `model` 参数（`models.md` §4、`src/retrieval.mjs:100`）；宿主 `/v1/rerank` 直接转发，目录里没有条目可列 |
-| 媒体模型无 `limit` | 54（24 图像 + 30 视频；TTS 2 条按 4.4 第 18 条同样省略） | 宿主对媒体模型不读 `limit`：本机 0.1.6184 落库 `plugin-providers.json` 中 56 条媒体条目为 `context:0`、`output:0`，按 `outputs` 路由到 images/videos/speech 端点，未报错。位置 `src/models.mjs:178`（`taskModelEntry`）、`src/models.mjs:163`（`audioModelEntry`）；`provider.models` 仍计 67 条 |
+| 媒体模型无 `limit` | 54（24 图像 + 30 视频；TTS 2 条按 4.4 第 18 条同样省略） | 宿主对媒体模型不读 `limit`：本机 0.1.6184 落库 `plugin-providers.json` 中 56 条媒体条目为 `context:0`、`output:0`，按 `outputs` 路由到 images/videos/speech 端点，未报错。位置 `src/models.mjs:183`（`taskModelEntry`）、`src/models.mjs:168`（`audioModelEntry`）；`provider.models` 仍计 67 条 |
 
 ## 10. 沙箱冒烟（0.1.7，未落宿主）
 

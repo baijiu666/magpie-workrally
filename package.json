@@ -1,6 +1,6 @@
 {
   "name": "magpie-workrally",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "description": "Magpie provider for WorkRally over pure HTTP: browser sign-in, cookie import, chat, tasks and credit usage.",
   "type": "module",
   "main": "./index.mjs",
@@ -41,7 +41,7 @@
           "source": "/zenstudio/api/trpc/Billing/GetBalance"
         },
         "systemPrompt": {
-          "source": "用户可改，未设置；%USERPROFILE%\\.workrally\\agents\\personal\\PERSONA.md"
+          "source": "用户可改，未设置；%USERPROFILE%\\.workrally\\agents\\personal\\PERSONA.md；客户端「个性化 → 人设描述」可编辑"
         }
       }
     }

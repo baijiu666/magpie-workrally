@@ -20,7 +20,7 @@
 
 ## 模型与计费
 
-目录共 67 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入（`src/models.mjs`）。能力码与端点路径只在 `src/config.mjs`。
+目录共 67 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入（`src/models.mjs`）。54 条媒体模型（24 图像 + 30 视频）不写 `limit`，宿主不读（`reconcile.md` §9）。能力码与端点路径只在 `src/config.mjs`。
 
 - 聊天目录 `GET /api/wuji/desktopModels`；任务目录 `TaskTrafficOrchestrator/GetTaskModelList`（图像能力 1/2，视频 4/5/6/16/19/101，`task-models.md` §3）。
 - 音频只列能力 12/106 的文字转语音（`p9n5s51633`、`zquqqkc036`）；能力 14（音色克隆、苏宝音乐）与 15（音乐生成）的 6 条不列，宿主没有对应输出类型。

@@ -1,5 +1,16 @@
 # 更新记录
 
+## 0.1.8 — 2026-12-11
+
+文档与清单收尾，无行为变化。
+
+- `acceptance.md` 改为倍率口径、自检数 211、线上 0.1.7。
+- `reverse/parity.md` 由 15 维改为 13 维，与 `docs/parity.md` 一致。
+- `package.json` 的 `systemPrompt.source` 补客户端编辑入口。
+- README 与 `docs/parity.md` 补「54 条媒体模型不写 limit，宿主不读」。
+
+验证：`node --test` 126 通过；`node scripts/check.mjs .` 211 通过；文档行数 80/45/259。
+
 ## 0.1.7 — 2026-12-11
 
 收尾：额度 `amount` 缺省、能力码唯一来源、清单死键、文档纠错与篇幅收敛。
@@ -8,15 +19,15 @@
 
 - `src/quota.mjs`：`limit>0` 且缺 `amount` 时用 `limit - remaining_quota` 补齐（skill 8.2 第 2 行）；剩余大于总量取 0；两者都缺时不出条。
 - `src/tasks.mjs`：生图取 `CAPABILITIES.image`、视频取 `CAPABILITIES.video`，不再写能力码字面量。
-- `package.json`：删除 `systemPrompt.firstLine` 死键，`source` 改为「用户可改，未设置；%USERPROFILE%\.workrally\agents\personal\PERSONA.md」；`subscription.billing` 由 `credits` 改为渠道原文 `积分`；版本 0.1.7。
+- `package.json`：删除 `systemPrompt.firstLine` 死键，`source` 改为「用户可改，未设置；%USERPROFILE%\.workrally\agents\personal\PERSONA.md；客户端「个性化 → 人设描述」可编辑」；`subscription.billing` 由 `credits` 改为渠道原文 `积分`；版本 0.1.7。
 - 测试：`tests/quota.test.mjs` 新增「剩余大于总量取 0」「已用与剩余并存以已用为准」两条；`tests/properties.test.mjs` 额度不变量加 `amount >= 0`；`tests/manifest.test.mjs` 断言无 `firstLine` 且 `source` 为原文。
-- 文档：`docs/parity.md` 无效请求审计改为「`Billing/Pricing` 调用：生图与语音报价；未用于聊天」（`src/tasks.mjs:296`、`:494`、`:751`）；`structure.md` 超额兜底改 `402 insufficient_quota` 并引 `captures/402-insufficient-quota.json`，安装包写明「本机已有，无公开下载 URL」；`task-models.md` 合计改 67；`acceptance.md` 线上改 0.1.6 `c3e0871`、属性测试改 10 条、测试改 126 项、性能数字更新；`reconcile.md` 新增「清单元数据」「排除清单」「沙箱冒烟」；`README.md` 93→80 行、`docs/parity.md` 74→45 行、`models.md` 261→260 行。
+- 文档：`docs/parity.md` 无效请求审计改为「`Billing/Pricing` 调用：生图与语音报价；未用于聊天」（`src/tasks.mjs:296`、`:494`、`:751`）；`structure.md` 超额兜底改 `402 insufficient_quota` 并引 `captures/402-insufficient-quota.json`，安装包写明「本机已有，无公开下载 URL」；`task-models.md` 合计改 67；`acceptance.md` 线上改 0.1.7 `0b3384db`、属性测试改 10 条、测试改 126 项、性能数字更新；`reconcile.md` 新增「清单元数据」「排除清单」「沙箱冒烟」；`README.md` 93→80 行、`docs/parity.md` 74→45 行、`models.md` 261→260 行。
 
 验证：
 
 ```bash
 node --test "tests/*.test.mjs"    # 126 项通过
-node scripts/check.mjs .          # 通过 209 · 失败 0
+node scripts/check.mjs .          # 通过 211 · 失败 0
 node scripts/bench.mjs            # p50 listModels 1.09 / chat 0.06 / usage 0.14 ms
 ```
 

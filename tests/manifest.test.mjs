@@ -42,7 +42,7 @@ test("icon 是 data URI 且不超过 1MB", () => {
 test("systemPrompt 只说用户可改，不留 firstLine 死键", () => {
   assert.equal("firstLine" in provider.systemPrompt, false, "用户可改时不应写 firstLine")
   assert.equal("firstLine" in magpie, false)
-  assert.equal(provider.systemPrompt.source, "用户可改，未设置；%USERPROFILE%\\.workrally\\agents\\personal\\PERSONA.md")
+  assert.equal(provider.systemPrompt.source, "用户可改，未设置；%USERPROFILE%\\.workrally\\agents\\personal\\PERSONA.md；客户端「个性化 → 人设描述」可编辑")
 })
 
 test("没有 maxConcurrency 与 carries", () => {

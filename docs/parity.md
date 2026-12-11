@@ -10,9 +10,9 @@
 | 历史与上下文 | 每轮全量 messages，客户端压缩（`main.js:4346:5000`） | 原样转发宿主 `messages`（`src/chat.mjs:63`） | 无压缩；宿主已裁剪上下文 | 已对齐 |
 | 附件 | 图片走 `image_url`；文件拍平为文本（`kernel :48:5628`） | 图片透传；文件块由宿主拍平（`src/models.mjs:122`） | 非图片附件拿不到文件内容（宿主 1.7） | 宿主限制 |
 | thinking | delta `reasoning_content` 增量（`chat-protocol.md` §4） | SSE 原样转发（`src/chat.mjs:81`） | 无 | 已对齐 |
-| 模型目录 | 聊天 8 条（`models.md` §1）；任务 62 条（24 图像 + 30 视频 + 8 音频，`task-models.md` §3）；嵌入 3 条（`models.md` §2.2、§4） | 共 67 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入（`src/models.mjs:260`）。`rate = max(inputPricePerM/66.66, 0.01)` 与客户端一致（`main-Cn3QhKuG.js:5272`）；`free: true` 不给 `rate`；缺限额带 `tag: "限额未实测"`（`src/models.mjs:127-131`）；档位用 `variants` | 音频能力 14/15 的 6 条宿主无对应输出类型，不列（`reconcile.md` §9 排除清单） | 已对齐 |
+| 模型目录 | 聊天 8 条（`models.md` §1）；任务 62 条（24 图像 + 30 视频 + 8 音频，`task-models.md` §3）；嵌入 3 条（`models.md` §2.2、§4） | 共 67 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入（`src/models.mjs:265`）。`rate = max(inputPricePerM/66.66, 0.01)` 与客户端一致（`main-Cn3QhKuG.js:5272`）；`free: true` 不给 `rate`；缺限额带 `tag: "限额未实测"`（`src/models.mjs:127-131`）；档位用 `variants`；54 条媒体模型不写 `limit`，宿主不读（`reconcile.md` §9） | 音频能力 14/15 的 6 条宿主无对应输出类型，不列（`reconcile.md` §9 排除清单） | 已对齐 |
 | 推理档位 | 目录 `reasoning_effort.options`，`-external` 客户端强制清空（`models.md` §1.4） | 按目录顺序输出 `variants`；`-external` 不清空（插件请求直达上游）。宿主档位经 `x-magpie-effort` 写入 `reasoning_effort`（`src/models.mjs:89-100`、`src/chat.mjs:26-31`） | 刻意保留：`-external` 档位不清空（`reconcile.md` §1） | 不适用 |
-| 图像/视频模型与聊天列表 | 客户端按能力分组，图像/视频不进聊天下拉 | 宿主把图像/视频模型也算进聊天模型列表（宿主 #2792）；插件照目录列出，分组与名称显示由宿主决定（`src/models.mjs:178`） | 分组位置与视频名称显示由宿主决定 | 宿主限制 |
+| 图像/视频模型与聊天列表 | 客户端按能力分组，图像/视频不进聊天下拉 | 宿主把图像/视频模型也算进聊天模型列表（宿主 #2792）；插件照目录列出，分组与名称显示由宿主决定（`src/models.mjs:183`） | 分组位置与视频名称显示由宿主决定 | 宿主限制 |
 | 额度 | `Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5） | skill 8.2 七行判定：余额窗口优先；无余额且 `limit>0` 画条，`amount` 缺省取 `limit - remaining`、剩余大于总量取 0；`limit=0` 给「已用尽」/「无可用额度」；`limit<0` 给「未设上限」；全缺失给「未提供额度数据」。`balanceText` 只用渠道原文（`src/quota.mjs:73-95`） | 无 | 已对齐 |
 | 错误与重试 | 401 信封 `code:"401"`、403 `code:"403"`、402 额度不足、429 限流（`chat-protocol.md` §1） | 200 信封 401 映射 401 expired；402 映射 kept；429/5xx 原样；插件不重试（`src/http.mjs:150-173`） | 不重试：由宿主决定重试与换账号 | 已对齐 |
 | 会话管理 | 新建、改名、关闭、置顶在客户端 | 插件不实现 | 宿主管理会话 | 宿主限制 |
@@ -32,7 +32,7 @@
 | 场景 | 网络调用 | 用途 | 是否被使用 | 处置 |
 |---|---|---|---|---|
 | 聊天一次采样 | `POST /api/llmproxy/chat/completions` | 生成回答 | 是：SSE 原样返回宿主（`src/chat.mjs:59`） | 保留；单请求只有 1 个上游调用 |
-| 打开模型列表 | `GET /api/wuji/desktopModels`；`TaskTrafficOrchestrator/GetTaskModelList` | 聊天目录；图像/视频/TTS 目录 | 是：8 条 + 56 条（`src/models.mjs:226`、`:243`） | 保留；任务目录失败回退并标注原因 |
+| 打开模型列表 | `GET /api/wuji/desktopModels`；`TaskTrafficOrchestrator/GetTaskModelList` | 聊天目录；图像/视频/TTS 目录 | 是：8 条 + 56 条（`src/models.mjs:231`、`:248`） | 保留；任务目录失败回退并标注原因 |
 | 额度卡片 | `Billing/GetBalance`、`GetCorpTotalQuota`、`GetCorpQuotaMode` | 余额、总量、`quota_enabled` | 是：七行判定（`src/quota.mjs:95-116`） | 保留；三接口并行，余额优先 |
 | `Billing/Pricing` | `Billing/Pricing` | 提交前询价（`quota-tasks.md` A1） | 调用：生图与语音报价（`src/tasks.mjs:296`、`:494`、`:751`） | 保留；未用于聊天 |
 | 登录、任务与资产 | `GET /zenstudio/api/user`；`TaskGateway/GetTask`；`TvShortSeries/GetPersonAssets` | 身份与账号字段；轮询状态；产物 URL | 是：登录导入（`src/login.mjs:163-169`）；生图/视频/语音（`src/tasks.mjs`） | 保留；聊天请求不重复调用。全部上游调用都有消费点 |
