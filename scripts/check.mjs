@@ -442,7 +442,7 @@ const quotaPath = join(ROOT, "src", "quota.mjs")
 if (existsSync(quotaPath)) {
   const quotaModule = await import(pathToFileURL(quotaPath).href)
   const quotaText = readFileSync(quotaPath, "utf8")
-  expect(!quotaText.includes("toLocaleString"), "额度不使用 toLocaleString 伪造显示文本", "balanceText 只能用渠道原文")
+  expect(!quotaText.includes("toLocaleString"), "额度不使用 toLocaleString 伪造显示文本", "有渠道原文用原文，否则纯数字文本")
   const originalFetch = globalThis.fetch
   const quotaEnvelope = (response) =>
     new Response(JSON.stringify({ retCode: 0, error: { code: 0, message: "" }, response }), {
@@ -466,16 +466,47 @@ if (existsSync(quotaPath)) {
   try {
     const balanced = await windowsOf({ total: { total_quota: -1, used_amount: 0 }, balance: { balance: 0 } })
     expect(
-      balanced.length === 1 && balanced[0].balance === 0 && !("balanceText" in balanced[0]) && !("limit" in balanced[0]),
-      "8.2 第 1 行：余额窗口给数字 0，不伪造 balanceText",
+      balanced.length === 1 &&
+        balanced[0].balance === 0 &&
+        balanced[0].balanceText === "0" &&
+        !("limit" in balanced[0]),
+      "8.2 第 1 行：余额窗口给数字 0 与 balanceText「0」",
       `实际 ${JSON.stringify(balanced)}`,
     )
 
     const original = await windowsOf({
       total: { total_quota: -1 },
-      balance: { credit_balances: [{ name: "积分", balance: 11852, display: "11,852" }] },
+      balance: { credit_balances: [{ name: "积分", balance: 11852, display: "剩余 11,852 积分" }] },
     })
-    expect(original[0]?.balanceText === "11,852", "8.2 第 1 行：渠道给出显示文本时原样使用", `实际 ${JSON.stringify(original)}`)
+    expect(
+      original[0]?.balanceText === "11,852",
+      "8.2 第 1 行：渠道显示文本去掉「剩余」「积分」后原样使用",
+      `实际 ${JSON.stringify(original)}`,
+    )
+
+    const numericBalance = await windowsOf({
+      total: { total_quota: -1 },
+      balance: { credit_balances: [{ name: "积分", balance: 11852 }] },
+    })
+    expect(
+      numericBalance[0]?.balanceText === "11852",
+      "8.2 第 1 行：无显示文本时 balanceText 为纯数字",
+      `实际 ${JSON.stringify(numericBalance)}`,
+    )
+
+    const allBalanceWindows = [balanced, original, numericBalance].flat()
+    expect(
+      allBalanceWindows.every(
+        (window) => typeof window.balanceText === "string" && window.balanceText.trim() !== "",
+      ),
+      "余额窗口恒带非空 balanceText",
+      `实际 ${JSON.stringify(allBalanceWindows)}`,
+    )
+    expect(
+      allBalanceWindows.every((window) => !/剩余|积分/.test(window.balanceText)),
+      "balanceText 不含「剩余」「积分」字样",
+      `实际 ${JSON.stringify(allBalanceWindows)}`,
+    )
 
     const counted = await windowsOf({ total: { total_quota: 100, used_amount: 40 }, balance: {} })
     expect(

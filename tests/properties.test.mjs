@@ -428,7 +428,12 @@ test("额度窗口七行判定：至多一个窗口，余额与总量互斥，�
       assert.equal(hasDisplay && (hasBalance || hasLimit), false, `case ${index}: 文字窗口带数值`)
       if (hasBalance) {
         assert.ok(Number.isFinite(window.balance), `case ${index}: 余额非有限数`)
-        assert.equal("balanceText" in window, false, `case ${index}: 渠道没有显示文本却给了 balanceText`)
+        assert.equal(typeof window.balanceText, "string", `case ${index}: 余额窗口缺 balanceText`)
+        assert.ok(window.balanceText.trim() !== "", `case ${index}: balanceText 为空`)
+        assert.equal(/剩余|积分/.test(window.balanceText), false, `case ${index}: balanceText 复述了 name 或前缀`)
+        if (Number.isInteger(window.balance)) {
+          assert.equal(window.balanceText, String(window.balance), `case ${index}: 整数余额 balanceText 带小数`)
+        }
       }
       if (hasLimit) {
         assert.ok(window.limit > 0, `case ${index}: 画条窗口 limit 非正`)

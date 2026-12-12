@@ -54,30 +54,29 @@ test("8.0 归一：剥货币符号与千分位，K/M 按 1024 进制", () => {
   assert.equal(quotaInternal.normalizeAmount(0), 0)
 })
 
-test("8.2 第 1 行：有余额给余额窗口，不给条也不给 display", async () => {
+test("8.2 第 1 行：有余额给余额窗口，balanceText 为纯数字文本", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
     balance: envelope({ credit_balances: [{ name: "积分余额", balance: 0 }] }),
     mode: envelope({ info: { reset_cycle: 3, quota_enabled: true } }),
   })
   const { windows } = await usage({ auth: AUTH })
-  assert.deepEqual(windows, [{ name: "积分", balance: 0, unit: "积分" }])
-  assert.equal("balanceText" in windows[0], false, "渠道没有显示文本时不得伪造 balanceText")
+  assert.deepEqual(windows, [{ name: "积分", balance: 0, balanceText: "0", unit: "积分" }])
   assert.equal("limit" in windows[0], false)
   assert.equal("display" in windows[0], false)
 })
 
-test("8.2 第 1 行：余额取原文显示文本时并给 balanceText", async () => {
+test("8.2 第 1 行：余额取渠道显示文本时去掉「剩余」「积分」字样", async () => {
   stubQuota({
     total: envelope({ info: { total_quota: -1 } }),
-    balance: envelope({ credit_balances: [{ name: "积分", balance: 12345.6, display: "12,345.6 积分" }] }),
+    balance: envelope({ credit_balances: [{ name: "积分", balance: 12345.6, display: "剩余 12,345.6 积分" }] }),
     mode: envelope({ info: { quota_enabled: false } }),
   })
   const { windows } = await usage({ auth: AUTH })
-  assert.deepEqual(windows, [{ name: "积分", balance: 12345.6, unit: "积分", balanceText: "12,345.6 积分" }])
+  assert.deepEqual(windows, [{ name: "积分", balance: 12345.6, balanceText: "12,345.6", unit: "积分" }])
 })
 
-test("余额字符串按 8.0 归一，货币符号不进入窗口", async () => {
+test("余额字符串按 8.0 归一，balanceText 保留原文小数精度", async () => {
   stubQuota({
     total: envelope({}),
     balance: envelope({ balance: "$12.40" }),
@@ -85,7 +84,31 @@ test("余额字符串按 8.0 归一，货币符号不进入窗口", async () => 
   })
   const { windows } = await usage({ auth: AUTH })
   assert.equal(windows[0].balance, 12.4)
-  assert.equal("balanceText" in windows[0], false)
+  assert.equal(windows[0].balanceText, "12.40")
+})
+
+test("余额窗口恒带 balanceText：整数不带小数，小数保留渠道精度", () => {
+  for (const [balance, expected] of [
+    [0, "0"],
+    [11852, "11852"],
+    [0.5, "0.5"],
+    [12345.6, "12345.6"],
+  ]) {
+    const window = quotaInternal.balanceWindowOf(balance, "")
+    assert.equal(window.balanceText, expected, `余额 ${balance} 的 balanceText 不是 ${expected}`)
+    assert.equal(/剩余|积分/.test(window.balanceText), false, "balanceText 复述了 name 或宿主前缀")
+  }
+})
+
+test("balanceText 不含「剩余」与「积分」字样", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ credit_balances: [{ name: "积分", balance: 0, display: "剩余 0 积分" }] }),
+    mode: envelope({ info: { quota_enabled: true } }),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.equal("balanceText" in windows[0], true)
+  assert.equal(windows[0].balanceText, "0")
 })
 
 test("credit_balances 名称含「积分」的项优先于 balance 字段", async () => {

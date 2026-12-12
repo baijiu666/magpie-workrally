@@ -42,18 +42,18 @@
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 主源：`Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5，第 79–83、109–113 行） | `src/quota.mjs:95`（`usage`）、`src/quota.mjs:96-100`（三个接口） | 新增 | 已写：三者不并联成同单位窗口；余额优先，总量只在无余额时判定 |
-| 8.0 归一：剥货币符号、千分位与空白后 `Number()`；`K`/`M` 默认 1024；失败按缺失 | `src/quota.mjs:17`（`normalizeAmount`） | 不一致（0.1.5 直接 `Number()`，`"$12.40"`、`"1.2k"` 都判缺失） | 已改：字符串归一后再比较；非有限数按缺失 |
-| 8.2 第 1 行：有余额 → 余额窗口 `{name, balance, unit}`，渠道有显示文本时并给 `balanceText` | `src/quota.mjs:73`（`quotaWindowsOf`）、`src/quota.mjs:53`（`balanceWindowOf`）、`src/quota.mjs:39`（`balanceTextOf`） | 不一致（0.1.5 用 `toLocaleString` 伪造 `balanceText`） | 已改：`balanceText` 只取渠道原文（`credit_balances[].display` / `display` / `balance_text`），没有就不给 |
-| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:63`（`barWindowOf`）、`src/quota.mjs:78-88` | 不一致（0.1.5 只有 `limit` 时也出窗口） | 已改：`amount` 缺省取 `limit - remaining_quota`（`src/quota.mjs:78-80`），剩余大于总量取 0（skill 8.4 第 13 条）；两者都缺时不出条；`used` 由 `amount/limit` 算，负值取 0 |
-| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:90-92` | 不一致（0.1.5 落到「未提供额度数据」） | 已改 |
-| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:90-92` | 新增 | 已加 |
-| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:93` | 不一致（0.1.5 落「未提供额度数据」） | 已改；本条即 reconcile 记录 |
-| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:82-84` | 一致 | 不动 |
-| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:81-88` | 不一致（0.1.5 给文字窗口） | 已改 |
-| `quota_enabled=false` 时把 `limit` 按缺失处理后再判定（skill 8.2 第 2 段） | `src/quota.mjs:80`（`activeLimit`） | 新增 | 已加 |
-| 画条窗口不写 `span`/`display`；宿主没有真实重置锚点 | `src/quota.mjs:63-71` | 一致 | 不动 |
-| 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs:101-103` | 一致 | 不动 |
+| 主源：`Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5，第 79–83、109–113 行） | `src/quota.mjs:131`（`usage`）、`src/quota.mjs:132-136`（三个接口） | 新增 | 已写：三者不并联成同单位窗口；余额优先，总量只在无余额时判定 |
+| 8.0 归一：剥货币符号、千分位与空白后 `Number()`；`K`/`M` 默认 1024；失败按缺失 | `src/quota.mjs:33`（`normalizeAmount`） | 不一致（0.1.5 直接 `Number()`，`"$12.40"`、`"1.2k"` 都判缺失） | 已改：字符串归一后再比较；非有限数按缺失 |
+| 8.2 第 1 行：有余额 → 余额窗口 `{name, balance, balanceText, unit}`，恒带非空 `balanceText` | `src/quota.mjs:108`（`quotaWindowsOf`）、`src/quota.mjs:90`（`balanceWindowOf`）、`src/quota.mjs:74`（`balanceTextOf`） | 不一致（0.1.5 用 `toLocaleString` 伪造；0.1.8 无显示文本时缺 `balanceText`，宿主补「剩余」前缀并加单位，显示「积分 剩余 0 积分」） | 已改：有渠道显示文本（`credit_balances[].display` / `display` / `balance_text`）时取原文并去掉「剩余」「积分」字样；没有时用纯数字文本，整数不带小数、小数保留渠道精度；界面显示「积分 0」 |
+| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:98`（`barWindowOf`）、`src/quota.mjs:113-123` | 不一致（0.1.5 只有 `limit` 时也出窗口） | 已改：`amount` 缺省取 `limit - remaining_quota`（`src/quota.mjs:113-114`），剩余大于总量取 0（skill 8.4 第 13 条）；两者都缺时不出条；`used` 由 `amount/limit` 算，负值取 0 |
+| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:125-127` | 不一致（0.1.5 落到「未提供额度数据」） | 已改 |
+| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:125-127` | 新增 | 已加 |
+| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:128` | 不一致（0.1.5 落「未提供额度数据」） | 已改；本条即 reconcile 记录 |
+| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:118-119` | 一致 | 不动 |
+| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:116-123` | 不一致（0.1.5 给文字窗口） | 已改 |
+| `quota_enabled=false` 时把 `limit` 按缺失处理后再判定（skill 8.2 第 2 段） | `src/quota.mjs:116`（`activeLimit`） | 新增 | 已加 |
+| 画条窗口不写 `span`/`display`；宿主没有真实重置锚点 | `src/quota.mjs:98-106` | 一致 | 不动 |
+| 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs:137-139` | 一致 | 不动 |
 | 单位词按渠道原文：`积分` | `src/quota.mjs:3-4`（`WINDOW_NAME`/`WINDOW_UNIT`） | 一致 | 不动 |
 
 `total_quota = -1` 只表示企业未设总额度上限，不等于「不限额」，也不表示有积分。本机账号余额 0，聊天与任务真实调用返回 402 `insufficient_quota`；嵌入调用在余额 0 时返回 200（实测，见 §6）。
@@ -116,7 +116,7 @@
 | `/v1/embeddings` `{input:"hi"}` | 200，默认 `text-embedding-ada-002` |
 | `/v1/embeddings` `{input:[]}` | 400 `invalid_request_error` |
 | `/v1/rerank` | 502 `upstream_error`，`message` 为上游原文 |
-| `usage()` | `{"windows":[{"name":"积分","balance":0,"unit":"积分"}]}`，无 `balanceText`、无 `limit` |
+| `usage()` | `{"windows":[{"name":"积分","balance":0,"balanceText":"0","unit":"积分"}]}`，无 `limit`；余额窗口恒带 `balanceText`，界面显示「积分 0」 |
 | `listModels()` | 67 条：8 聊天 + 24 图像 + 30 视频 + 2 音频 + 3 嵌入，无回退标记 |
 
 宿主侧（`magpie provider models workrally`、`plugin-providers.json`、`magpie quota`）需在合并后复跑；0.1.5 的宿主核对保留在 `CHANGELOG.md` 0.1.5。

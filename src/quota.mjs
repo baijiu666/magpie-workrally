@@ -2,6 +2,7 @@ import { trpc } from "./http.mjs"
 
 const WINDOW_NAME = "积分"
 const WINDOW_UNIT = "积分"
+const PREFIX_WORD = "剩余"
 const KILO = 1024
 const MEGA = 1024 * 1024
 const SEPARATOR_PATTERN = /[\s,\u00a0\u2009，]/g
@@ -14,35 +15,71 @@ export const DISPLAY = Object.freeze({
   missing: "未提供额度数据",
 })
 
-export function normalizeAmount(value) {
-  if (typeof value === "number") return Number.isFinite(value) ? value : null
+function readAmount(value) {
+  if (typeof value === "number") {
+    return Number.isFinite(value) ? { amount: value, text: String(value) } : null
+  }
   if (value === null || value === undefined) return null
   let text = String(value).trim().replace(SEPARATOR_PATTERN, "")
   if (!text) return null
   const multiplier = /k$/i.test(text) ? KILO : /m$/i.test(text) ? MEGA : 1
   text = text.replace(/[km]$/i, "").replace(/^[^\d+-.]+/, "").replace(/[^\d.eE+-]+$/, "")
   if (!NUMBER_PATTERN.test(text)) return null
-  const number = Number(text) * multiplier
-  return Number.isFinite(number) ? number : null
+  const amount = Number(text) * multiplier
+  if (!Number.isFinite(amount)) return null
+  return { amount, text: multiplier === 1 ? text : String(amount) }
 }
 
-export function creditBalanceOf(response) {
+export function normalizeAmount(value) {
+  const reading = readAmount(value)
+  return reading === null ? null : reading.amount
+}
+
+function plainDecimalText(text) {
+  let plain = text.replace(/^\+/, "")
+  plain = plain.replace(/^(-?)0+(?=\d)/, "$1")
+  if (plain.startsWith(".")) plain = `0${plain}`
+  if (plain.startsWith("-.")) plain = `-0${plain.slice(1)}`
+  if (plain.endsWith(".")) plain = plain.slice(0, -1)
+  return plain === "" || plain === "-" ? "0" : plain
+}
+
+function balanceTextOfReading(reading) {
+  return Number.isInteger(reading.amount) ? String(reading.amount) : plainDecimalText(reading.text)
+}
+
+function creditItemOf(response) {
   const balances = Array.isArray(response?.credit_balances) ? response.credit_balances : []
-  const credit = balances.find((item) => String(item?.name ?? "").includes(WINDOW_UNIT))
+  return balances.find((item) => String(item?.name ?? "").includes(WINDOW_UNIT))
+}
+
+function balanceReadingOf(response) {
+  const credit = creditItemOf(response)
   for (const candidate of [credit?.balance, response?.balance, response?.present_balance]) {
-    const number = normalizeAmount(candidate)
-    if (number !== null) return number
+    const reading = readAmount(candidate)
+    if (reading !== null) return reading
   }
   return null
 }
 
+function stripUnitWords(text) {
+  return text.replaceAll(PREFIX_WORD, "").replaceAll(WINDOW_UNIT, "").trim()
+}
+
+export function creditBalanceOf(response) {
+  const reading = balanceReadingOf(response)
+  return reading === null ? null : reading.amount
+}
+
 export function balanceTextOf(response) {
-  const balances = Array.isArray(response?.credit_balances) ? response.credit_balances : []
-  const credit = balances.find((item) => String(item?.name ?? "").includes(WINDOW_UNIT))
+  const credit = creditItemOf(response)
   for (const candidate of [credit?.display, response?.display, response?.balance_text]) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim()
+    if (typeof candidate !== "string") continue
+    const text = stripUnitWords(candidate)
+    if (text) return text
   }
-  return ""
+  const reading = balanceReadingOf(response)
+  return reading === null ? "" : balanceTextOfReading(reading)
 }
 
 function percentOf(used, limit) {
@@ -51,9 +88,7 @@ function percentOf(used, limit) {
 }
 
 function balanceWindowOf(balance, balanceText) {
-  const window = { name: WINDOW_NAME, balance, unit: WINDOW_UNIT }
-  if (balanceText) window.balanceText = balanceText
-  return window
+  return { name: WINDOW_NAME, balance, balanceText: balanceText || String(balance), unit: WINDOW_UNIT }
 }
 
 function textWindowOf(display) {

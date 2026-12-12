@@ -28,7 +28,7 @@
 - 提醒 tag：缺限额 `tag:"限额未实测"`、无名称 `tag:"未命名"`；一个条目只放一个 tag。
 - 价格：按积分计费，界面显示倍率 `rate = max(inputPricePerM / 66.66, 0.01)`，与客户端公式一致（`main-Cn3QhKuG.js:5272:57855`）。不提供 `cost`（宿主按美元/百万 token 渲染，单位不同）；`inputPricePerM === 0` 给 `free: true`，不给 `rate`。
 - 推理档位：目录 `reasoning_effort.options` 输出为 `variants`；宿主选中的档位经 `x-magpie-effort` 写入请求体 `reasoning_effort`（未实测）。
-- 额度：按 skill 8.2 七行判定。余额 0 如实显示 0；无余额且 `total_quota>0` 时画条（`amount` 缺省取 `limit - remaining`，剩余大于总量取 0）；`limit=0` 给「已用尽」或「无可用额度」；`limit<0` 给「未设上限」；全缺失给「未提供额度数据」（`src/quota.mjs`）。
+- 额度：按 skill 8.2 七行判定。余额 0 如实显示 0；余额窗口必带 `balanceText`（有渠道显示文本取原文并去掉「剩余」「积分」字样，没有时用纯数字文本），界面显示「积分 0」；无余额且 `total_quota>0` 时画条（`amount` 缺省取 `limit - remaining`，剩余大于总量取 0）；`limit=0` 给「已用尽」或「无可用额度」；`limit<0` 给「未设上限」；全缺失给「未提供额度数据」（`src/quota.mjs`）。
 - 实测：嵌入 `text-embedding-ada-002`、`text-embedding-3-small` 返回 1536 维，`bge-large-zh` 返回 1024 维；`hy4` 视觉 true，`minimax-m3-external` false；`doubao-seed-2-0-lite-260428` 输出上限 33115。
 - 并发：没有 `maxConcurrency`；真实调用返回 HTTP 402 `insufficient_quota`，未取得样本。
 

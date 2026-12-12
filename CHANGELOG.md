@@ -1,5 +1,21 @@
 # 更新记录
 
+## 0.1.9 — 2026-12-12
+
+额度显示：界面「积分 剩余 0 积分」改为「积分 0」。
+
+- `src/quota.mjs`：余额窗口恒带 `balanceText`。渠道有显示文本（`credit_balances[].display` / `display` / `balance_text`）时取原文并去掉「剩余」「积分」字样；没有时用纯数字文本，整数不带小数，小数保留渠道精度。`name` 与 `unit` 仍为「积分」。
+- 测试：`tests/quota.test.mjs` 新增余额 `balanceText` 恒在、`balance: 0` 给 `"0"`、去掉「剩余」「积分」、小数保精度四条；`tests/properties.test.mjs` 断言余额窗口 `balanceText` 非空且不复述单位；`scripts/check.mjs` 增加纯数字文本与去单位词检查。
+- 文档：`docs/parity.md`、`docs/reverse/workrally/reconcile.md`、`README.md` 写「余额窗口必带 `balanceText`，界面显示「积分 0」」。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 128 项通过
+node scripts/check.mjs .          # 通过 216 · 失败 0
+magpie quota --json               # workrally windows: [{"name":"积分","balance":0,"balanceText":"0","unit":"积分"}]
+```
+
 ## 0.1.8 — 2026-12-11
 
 文档与清单收尾，无行为变化。
