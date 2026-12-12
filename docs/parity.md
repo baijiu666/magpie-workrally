@@ -13,20 +13,20 @@
 | 模型目录 | 聊天 8 条（`models.md` §1）；任务 62 条（24 图像 + 30 视频 + 8 音频，`task-models.md` §3）；嵌入 3 条（`models.md` §2.2、§4） | 共 67 条：8 聊天 + 24 图像 + 30 视频 + 2 TTS + 3 嵌入（`src/models.mjs:265`）。`rate = max(inputPricePerM/66.66, 0.01)` 与客户端一致（`main-Cn3QhKuG.js:5272`）；`free: true` 不给 `rate`；缺限额带 `tag: "限额未实测"`（`src/models.mjs:127-131`）；档位用 `variants`；54 条媒体模型不写 `limit`，宿主不读（`reconcile.md` §9） | 音频能力 14/15 的 6 条宿主无对应输出类型，不列（`reconcile.md` §9 排除清单） | 已对齐 |
 | 推理档位 | 目录 `reasoning_effort.options`，`-external` 客户端强制清空（`models.md` §1.4） | 按目录顺序输出 `variants`；`-external` 不清空（插件请求直达上游）。宿主档位经 `x-magpie-effort` 写入 `reasoning_effort`（`src/models.mjs:89-100`、`src/chat.mjs:26-31`） | 刻意保留：`-external` 档位不清空（`reconcile.md` §1） | 不适用 |
 | 图像/视频模型与聊天列表 | 客户端按能力分组，图像/视频不进聊天下拉 | 宿主把图像/视频模型也算进聊天模型列表（宿主 #2792）；插件照目录列出，分组与名称显示由宿主决定（`src/models.mjs:183`） | 分组位置与视频名称显示由宿主决定 | 宿主限制 |
-| 额度 | `Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5） | skill 8.2 七行判定：余额窗口优先；无余额且 `limit>0` 画条，`amount` 缺省取 `limit - remaining`、剩余大于总量取 0；`limit=0` 给「已用尽」/「无可用额度」；`limit<0` 给「未设上限」；全缺失给「未提供额度数据」。余额窗口必带 `balanceText`：有渠道显示文本时取原文并去掉「剩余」「积分」字样，没有时用纯数字文本（整数不带小数，小数保留渠道精度），界面显示「积分 0」（`src/quota.mjs:74-93`） | 无 | 已对齐 |
+| 额度 | `Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5）；`Billing/Pricing` + 哨兵模型 `hym2apfiwy` 取 `activity_quotas` 里 `cycle==="day"` 的今日免费额度（`quota-tasks.md` A1、`main-Cn3QhKuG.js:5506`） | 先出「今日免费额度」窗口（`{name:"今日免费额度", amount:used, limit:amount, used:百分比, unit:"积分", free:true}`，60 秒按账号缓存）；余额 0 不再出余额窗口，余额 > 0 额外出余额窗口；单窗口不设 `pool`，只有同一 `unit` 出现 2 个窗口时才设中文 `pool`（`免费额度`/`余额`），避免宿主编入 `pool · name` 前缀；无免费窗口时按 skill 8.2 七行判定。余额窗口必带 `balanceText`（有渠道显示文本取原文并去掉「剩余」「积分」字样，没有时用纯数字文本）（`src/quota.mjs:96-280`） | 无 | 已对齐 |
 | 错误与重试 | 401 信封 `code:"401"`、403 `code:"403"`、402 额度不足、429 限流（`chat-protocol.md` §1） | 200 信封 401 映射 401 expired；402 映射 kept；429/5xx 原样；插件不重试（`src/http.mjs:150-173`） | 不重试：由宿主决定重试与换账号 | 已对齐 |
 | 会话管理 | 新建、改名、关闭、置顶在客户端 | 插件不实现 | 宿主管理会话 | 宿主限制 |
 | 网关方法 | embedding `POST /api/embeddingproxy/embeddings`、rerank `POST /api/embeddingproxy/rerank`、视频任务与资产、agent/stream、memory、skillhub、zenvfx（`endpoints.json`） | `/v1/embeddings`、`/v1/rerank`、`/v1/videos`（302/303/304）、`/v1/audio/speech` 已分派上游（`src/retrieval.mjs:54`、`:100`、`src/tasks.mjs:557`、`:715`、`index.mjs:71-72`）；rerank 上游无模型 id，不作模型条目；其它路径 400，白名单三项（`src/config.mjs:28`） | 无：端点均已实现；rerank 成功形状未实测 | 已对齐 |
 
 ## 性能基线
 
-命令：`node scripts/bench.mjs`（本机 Windows，Node 22；桩 `fetch` 返回 `tests/fixtures/*`；`listModels` 50 次、`chat` 到发出请求 100 次、`usage` 100 次；2026-12-11 四轮取末轮）。四轮 p50 区间：1.07–1.19 / 0.06–0.07 / 0.11–0.14 ms。
+命令：`node scripts/bench.mjs`（本机 Windows，Node 22；桩 `fetch` 返回 `tests/fixtures/*`；`listModels` 50 次、`chat` 到发出请求 100 次、`usage` 100 次；2026-12-12 四轮取末轮）。四轮 p50 区间：1.32–1.65 / 0.08–0.11 / 0.22–0.27 ms。
 
 | 指标 | 次数 | p50 | p95 |
 |---|---|---|---|
-| `listModels` | 50 | 1.09 ms | 2.14 ms |
-| `chat` 到发出请求 | 100 | 0.06 ms | 0.15 ms |
-| `usage` | 100 | 0.14 ms | 0.29 ms |
+| `listModels` | 50 | 1.52 ms | 2.90 ms |
+| `chat` 到发出请求 | 100 | 0.08 ms | 0.16 ms |
+| `usage` | 100 | 0.22 ms | 0.57 ms |
 
 ## 无效请求审计
 | 场景 | 网络调用 | 用途 | 是否被使用 | 处置 |
@@ -34,7 +34,7 @@
 | 聊天一次采样 | `POST /api/llmproxy/chat/completions` | 生成回答 | 是：SSE 原样返回宿主（`src/chat.mjs:59`） | 保留；单请求只有 1 个上游调用 |
 | 打开模型列表 | `GET /api/wuji/desktopModels`；`TaskTrafficOrchestrator/GetTaskModelList` | 聊天目录；图像/视频/TTS 目录 | 是：8 条 + 56 条（`src/models.mjs:231`、`:248`） | 保留；任务目录失败回退并标注原因 |
 | 额度卡片 | `Billing/GetBalance`、`GetCorpTotalQuota`、`GetCorpQuotaMode` | 余额、总量、`quota_enabled` | 是：七行判定（`src/quota.mjs:131-146`） | 保留；三接口并行，余额优先 |
-| `Billing/Pricing` | `Billing/Pricing` | 提交前询价（`quota-tasks.md` A1） | 调用：生图与语音报价（`src/tasks.mjs:296`、`:494`、`:751`） | 保留；未用于聊天 |
+| `Billing/Pricing` | `Billing/Pricing` | 提交前询价；今日免费额度（哨兵模型 `hym2apfiwy`，60 秒缓存）（`quota-tasks.md` A1） | 调用：生图与语音报价（`src/tasks.mjs:296`、`:494`、`:751`）；额度卡片取 `cycle==="day"` 的 `activity_quotas`（`src/quota.mjs:219-231`） | 保留 |
 | 登录、任务与资产 | `GET /zenstudio/api/user`；`TaskGateway/GetTask`；`TvShortSeries/GetPersonAssets` | 身份与账号字段；轮询状态；产物 URL | 是：登录导入（`src/login.mjs:163-169`）；生图/视频/语音（`src/tasks.mjs`） | 保留；聊天请求不重复调用。全部上游调用都有消费点 |
 
 ## 已知差距

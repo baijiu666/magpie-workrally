@@ -1,5 +1,40 @@
 # 更新记录
 
+## 0.1.11 — 2026-12-12
+
+额度窗口不再被 `pool` 前缀污染：单窗口不设 `pool`，宿主只显示「今日免费额度」。
+
+改了什么：
+
+- `src/quota.mjs`：构造窗口时不再设 `pool`；`quotaWindowsWithFree` 末尾统一按 `unit` 分组，只有同一单位出现 2 个及以上窗口时才给这些窗口设 `pool`，取值用可读中文（余额窗口 `余额`，免费额度 `免费额度`），其余窗口不带 `pool`。单窗口时 `magpie quota` 直接显示「今日免费额度」，不再出现 `day-free · 今日免费额度`；余额与免费额度同时存在时显示「余额 · 积分」与「免费额度 · 今日免费额度」，仍可区分。
+- 测试：`tests/quota.test.mjs` 断言单窗口无 `pool`、双窗口 `pool` 为中文且不同、窗口名不含 `day-free`；`tests/properties.test.mjs` 不变量改为按窗口名与中文 `pool` 值校验；`scripts/check.mjs` 同步 4 条额度检查。
+- 文档：`docs/parity.md`、`docs/reverse/workrally/reconcile.md`、`docs/reverse/workrally/acceptance.md`、`README.md` 写明「单窗口不设 pool，避免宿主编入前缀」。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 137 项通过
+node scripts/check.mjs .          # 通过 221 · 失败 0
+```
+
+## 0.1.10 — 2026-12-12
+
+额度卡片接入「今日免费额度」窗口。
+
+改了什么：
+
+- `src/quota.mjs`：新增 `Billing/Pricing` 调用（哨兵模型 `hym2apfiwy`，body 与客户端一致），按账号缓存 60 秒、上限 200 条，失败不缓存也不影响其它额度。取 `response.results[*].activity_quotas` 里 `cycle === "day"` 的第一条生成窗口：`amount` 取归一后的 `used`，`limit` 取归一后的 `amount`，`used` 为 `used/amount` 百分比（超支可 >100，不截断），`unit` 与 `name` 为「今日免费额度」，`pool: "day-free"`，`mode === "credit"` 时带 `free: true`，不给 `display`。`amount` 或 `used` 缺失、或 `amount <= 0` 时不出该窗口。
+- 与余额窗口取舍：有免费窗口时余额 0 不出余额窗口，余额 > 0 额外出 `pool: "balance"` 的余额窗口；没有免费窗口时按原七行判定。
+- 测试：`tests/quota.test.mjs` 新增 day 窗口字段、超支百分比、缺值不出窗口、余额 0 单窗口、余额 120 双窗口池不同、Pricing 失败不影响其余额度、60 秒缓存共 8 条；`tests/properties.test.mjs` 新增「今日免费额度不变量」（池互斥、不同名、余额池条件、`free` 与上游 `mode` 一致）；`scripts/check.mjs` 新增 4 条额度检查。
+- 文档：`docs/reverse/workrally/quota-tasks.md` A1 补哨兵模型与展示点；`docs/reverse/workrally/reconcile.md` 新增 §3.1「今日免费额度」与 5 条对账；`docs/parity.md` 额度行与 `Billing/Pricing` 审计行更新；`README.md` 额度段更新。
+
+验证：
+
+```bash
+node --test "tests/*.test.mjs"    # 137 项通过
+node scripts/check.mjs .          # 通过 221 · 失败 0
+```
+
 ## 0.1.9 — 2026-12-12
 
 额度显示：界面「积分 剩余 0 积分」改为「积分 0」。

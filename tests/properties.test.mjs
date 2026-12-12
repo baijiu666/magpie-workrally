@@ -446,6 +446,83 @@ test("额度窗口七行判定：至多一个窗口，余额与总量互斥，�
   }
 })
 
+test("今日免费额度不变量：池互斥、窗口不同名、余额池只在免费窗口存在且余额大于 0 时出现", () => {
+  const random = makeRandom(0x7f31c2)
+  const totalAmounts = [undefined, null, "", "0", "-1", "1", "100", "1.2k", 100]
+  const usedAmounts = [undefined, null, "", "0", "2", "130", 2]
+  const modes = ["credit", "quota", undefined]
+  const cycles = ["day", "month", undefined]
+  const balances = [null, 0, 0.5, 120, 12345.6]
+  for (let index = 0; index < CASE_COUNT; index += 1) {
+    const items = [
+      {
+        mode: pick(random, modes),
+        cycle: pick(random, cycles),
+        amount: pick(random, totalAmounts),
+        used: pick(random, usedAmounts),
+      },
+    ]
+    const freeWindow = quotaInternal.freeQuotaWindowOf(items)
+    const balance = pick(random, balances)
+    const windows = quotaInternal.quotaWindowsWithFree({
+      freeWindow,
+      balance,
+      balanceText: "",
+      quotaInfo: {},
+      quotaEnabled: true,
+    })
+    assert.ok(windows.length <= 2, `case ${index}: 出现超过两个窗口`)
+    const names = windows.map((window) => window.name)
+    assert.equal(new Set(names).size, names.length, `case ${index}: 窗口同名 ${JSON.stringify(names)}`)
+    assert.ok(names.every((name) => !name.includes("day-free")), `case ${index}: 窗口名含 day-free`)
+    const freeWindows = windows.filter((window) => window.name === quotaInternal.freeQuotaWindowName)
+    assert.ok(freeWindows.length <= 1, `case ${index}: 出现多个今日免费额度窗口`)
+    const balanceWindows = windows.filter((window) => window.pool === "余额")
+    assert.ok(balanceWindows.length <= 1, `case ${index}: 出现多个余额窗口`)
+    if (freeWindows.length === 0) {
+      assert.equal(balanceWindows.length, 0, `case ${index}: 无免费窗口时不应出现余额窗口`)
+      assert.ok(windows.every((window) => !("pool" in window)), `case ${index}: 无免费窗口时不应带 pool`)
+      assert.equal(freeWindow, null, `case ${index}: 免费窗口缺失却出现免费窗口`)
+      continue
+    }
+    if (windows.length === 1) {
+      assert.equal("pool" in windows[0], false, `case ${index}: 单窗口不应带 pool`)
+    } else {
+      assert.ok(
+        windows.every((window) => typeof window.pool === "string" && window.pool !== ""),
+        `case ${index}: 多窗口应各带 pool`,
+      )
+      assert.equal(new Set(windows.map((window) => window.pool)).size, windows.length, `case ${index}: 多窗口 pool 重复`)
+    }
+    const free = freeWindows[0]
+    assert.equal(free.name, quotaInternal.freeQuotaWindowName, `case ${index}: 免费窗口名不对`)
+    assert.equal(free.unit, "积分", `case ${index}: 免费窗口单位不对`)
+    assert.equal("display" in free, false, `case ${index}: 免费窗口带了 display`)
+    assert.equal("balance" in free, false, `case ${index}: 免费窗口带了 balance`)
+    assert.ok(Number.isFinite(free.amount) && free.amount >= 0, `case ${index}: 免费窗口 amount 非法`)
+    assert.ok(Number.isFinite(free.limit) && free.limit > 0, `case ${index}: 免费窗口 limit 非正`)
+    assert.ok(Number.isFinite(free.used) && free.used >= 0, `case ${index}: 免费窗口 used 非法`)
+    assert.equal(free.used, Math.round((free.amount / free.limit) * 10000) / 100, `case ${index}: 免费窗口百分比不对`)
+    const expectedFree = items[0].mode === "credit"
+    assert.equal(free.free === true, expectedFree, `case ${index}: free 标记与上游 mode 不一致`)
+    if (expectedFree) assert.equal(free.free, true, `case ${index}: free 应为 true`)
+    const hasPositiveBalance = balance !== null && balance > 0
+    assert.equal(
+      balanceWindows.length,
+      hasPositiveBalance ? 1 : 0,
+      `case ${index}: 余额窗口数与余额不一致`,
+    )
+    if (hasPositiveBalance) {
+      assert.equal(free.pool, "免费额度", `case ${index}: 免费窗口 pool 不对`)
+      assert.equal(balanceWindows[0].pool, "余额", `case ${index}: 余额窗口 pool 不对`)
+      assert.equal(balanceWindows[0].balance, balance, `case ${index}: 余额窗口数值不对`)
+      assert.equal(balanceWindows[0].unit, "积分", `case ${index}: 余额窗口单位不对`)
+      assert.equal("free" in balanceWindows[0], false, `case ${index}: 余额窗口带 free`)
+      assert.equal("limit" in balanceWindows[0], false, `case ${index}: 余额窗口带 limit`)
+    }
+  }
+})
+
 test("额度归一永不返回 NaN：任意字符串要么有限数要么缺失", () => {
   const random = makeRandom(778899)
   const alphabet = "0123456789.,$¥  kmKMabc-+eE"

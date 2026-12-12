@@ -9,7 +9,7 @@
 - 视频：30 个视频模型。`POST /v1/videos` 起任务，`GET /v1/videos/{id}` 查状态，`GET /v1/videos/{id}/content` 取字节。
 - 语音：`POST /v1/audio/speech`，2 个 TTS 模型，返回 `audio/*` 字节。
 - 嵌入与重排序：`POST /v1/embeddings`（3 个模型）与 `POST /v1/rerank`（上游无模型 id），转 `src/retrieval.mjs`。
-- 额度：`Billing/GetCorpTotalQuota`、`Billing/GetBalance`、`Billing/GetCorpQuotaMode`（`src/quota.mjs`）。
+- 额度：「今日免费额度」（`Billing/Pricing` + 哨兵模型 `hym2apfiwy`，60 秒缓存）与 `Billing/GetCorpTotalQuota`、`Billing/GetBalance`、`Billing/GetCorpQuotaMode`（`src/quota.mjs`）。
 - 登录：浏览器登录 + 从本机导入（一键读取，`src/login.mjs`）；导出账号写 `~/Downloads/magpie-workrally-accounts-<时间戳>.json`（0600，跳过失效账号）。
 
 ## 使用
@@ -28,7 +28,7 @@
 - 提醒 tag：缺限额 `tag:"限额未实测"`、无名称 `tag:"未命名"`；一个条目只放一个 tag。
 - 价格：按积分计费，界面显示倍率 `rate = max(inputPricePerM / 66.66, 0.01)`，与客户端公式一致（`main-Cn3QhKuG.js:5272:57855`）。不提供 `cost`（宿主按美元/百万 token 渲染，单位不同）；`inputPricePerM === 0` 给 `free: true`，不给 `rate`。
 - 推理档位：目录 `reasoning_effort.options` 输出为 `variants`；宿主选中的档位经 `x-magpie-effort` 写入请求体 `reasoning_effort`（未实测）。
-- 额度：按 skill 8.2 七行判定。余额 0 如实显示 0；余额窗口必带 `balanceText`（有渠道显示文本取原文并去掉「剩余」「积分」字样，没有时用纯数字文本），界面显示「积分 0」；无余额且 `total_quota>0` 时画条（`amount` 缺省取 `limit - remaining`，剩余大于总量取 0）；`limit=0` 给「已用尽」或「无可用额度」；`limit<0` 给「未设上限」；全缺失给「未提供额度数据」（`src/quota.mjs`）。
+- 额度：优先显示「今日免费额度」（`activity_quotas` 里 `cycle==="day"` 的项：`amount`=已用、`limit`=总量、`used`=百分比，`mode==="credit"` 时带 `free: true`；`amount` 或 `used` 缺失、`amount<=0` 时不显示）。单窗口不设 `pool`，界面直接显示「今日免费额度」；只有同一 `unit` 出现 2 个窗口时才设中文 `pool`（`免费额度`/`余额`），显示为「免费额度 · 今日免费额度」与「余额 · 积分」，避免宿主编入 `pool · name` 前缀。余额 0 不再出余额窗口；余额 > 0 额外出余额窗口。没有免费额度时按 skill 8.2 七行判定：余额 0 如实显示 0；余额窗口必带 `balanceText`（有渠道显示文本取原文并去掉「剩余」「积分」字样，没有时用纯数字文本），界面显示「积分 0」；无余额且 `total_quota>0` 时画条（`amount` 缺省取 `limit - remaining`，剩余大于总量取 0）；`limit=0` 给「已用尽」或「无可用额度」；`limit<0` 给「未设上限」；全缺失给「未提供额度数据」（`src/quota.mjs`）。
 - 实测：嵌入 `text-embedding-ada-002`、`text-embedding-3-small` 返回 1536 维，`bge-large-zh` 返回 1024 维；`hy4` 视觉 true，`minimax-m3-external` false；`doubao-seed-2-0-lite-260428` 输出上限 33115。
 - 并发：没有 `maxConcurrency`；真实调用返回 HTTP 402 `insufficient_quota`，未取得样本。
 
@@ -73,7 +73,7 @@ node --check index.mjs
 node scripts/bench.mjs
 ```
 
-`tests/` 覆盖清单、入口、登录、错误映射、额度、模型、聊天、任务，以及 10 条属性不变量（每条 600 例）。结果见 `CHANGELOG.md` 与 `docs/parity.md`。
+`tests/` 覆盖清单、入口、登录、错误映射、额度、模型、聊天、任务，以及 11 条属性不变量（每条 600 例）。结果见 `CHANGELOG.md` 与 `docs/parity.md`。
 
 ## 许可
 

@@ -19,25 +19,42 @@ function failure() {
   return new Response("", { status: 500 })
 }
 
-function stubQuota({ total, balance, mode }) {
+function stubQuota({ total, balance, mode, pricing, calls = {} }) {
   const routes = {
     "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => total,
     "POST /zenstudio/api/trpc/Billing/GetBalance": () => balance,
     "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => mode,
+    "POST /zenstudio/api/trpc/Billing/Pricing": () => pricing,
   }
   globalThis.fetch = async (input, init = {}) => {
     const request = new Request(input, init)
     const key = `${request.method} ${new URL(request.url).pathname}`
-    return routes[key]()
+    calls[key] = (calls[key] ?? 0) + 1
+    const value = routes[key]()
+    return value instanceof Response ? value.clone() : value
   }
   restoreFetch = () => {
     globalThis.fetch = originalFetch
   }
 }
 
+function pricingEnvelope(quotas) {
+  return envelope({ overall_ok: true, results: [{ ok: true, activity_quotas: quotas }] })
+}
+
+const DAY_QUOTA = Object.freeze({
+  activity_id: "0dezm3q79n6qfzrp52lyk61",
+  mode: "credit",
+  cycle: "day",
+  amount: "100",
+  used: "2",
+  remaining: "98",
+})
+
 afterEach(() => {
   restoreFetch?.()
   restoreFetch = null
+  quotaInternal.resetFreeQuotaCache()
 })
 
 test("8.0 归一：剥货币符号与千分位，K/M 按 1024 进制", () => {
@@ -275,4 +292,121 @@ test("三个接口全失败时抛错", async () => {
     mode: failure(),
   })
   await assert.rejects(() => usage({ auth: AUTH }))
+})
+
+test("今日免费额度：day 项生成画条窗口，amount=used、limit=amount、used=百分比、单窗口不设 pool 不带 display", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ balance: 0 }),
+    mode: envelope({ info: { quota_enabled: false } }),
+    pricing: pricingEnvelope([DAY_QUOTA]),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [
+    { name: "今日免费额度", amount: 2, limit: 100, used: 2, unit: "积分", free: true },
+  ])
+  assert.equal("pool" in windows[0], false)
+  assert.equal("display" in windows[0], false)
+  assert.equal(windows[0].name.includes("day-free"), false)
+})
+
+test("今日免费额度：超支时 used 可大于 100，不截断", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ balance: 0 }),
+    mode: envelope({ info: { quota_enabled: false } }),
+    pricing: pricingEnvelope([{ ...DAY_QUOTA, amount: "100", used: "130" }]),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.equal(windows[0].amount, 130)
+  assert.equal(windows[0].limit, 100)
+  assert.equal(windows[0].used, 130)
+})
+
+test("今日免费额度：amount<=0 或 used 缺失时不出该窗口", () => {
+  for (const quotas of [
+    [{ ...DAY_QUOTA, amount: "0" }],
+    [{ ...DAY_QUOTA, amount: "-1" }],
+    [{ ...DAY_QUOTA, amount: "" }],
+    [{ ...DAY_QUOTA, used: "" }],
+    [{ activity_id: "x", mode: "credit", cycle: "day", used: "2", remaining: "98" }],
+    [{ ...DAY_QUOTA, cycle: "month" }],
+    [],
+  ]) {
+    assert.equal(quotaInternal.freeQuotaWindowOf(quotas), null, `不应出窗口：${JSON.stringify(quotas)}`)
+  }
+})
+
+test("今日免费额度：amount<=0 或缺失时走原有余额/总量判定", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: 100, used_amount: 40 } }),
+    balance: envelope({}),
+    mode: envelope({ info: { quota_enabled: true } }),
+    pricing: pricingEnvelope([{ ...DAY_QUOTA, amount: "0" }]),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", amount: 40, limit: 100, used: 40, unit: "积分" }])
+})
+
+test("今日免费额度：余额 0 时只出免费额度一个窗口", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ credit_balances: [{ name: "AI积分", balance: "0" }] }),
+    mode: envelope({ info: { quota_enabled: false } }),
+    pricing: pricingEnvelope([DAY_QUOTA]),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.equal(windows.length, 1)
+  assert.equal(windows[0].name, "今日免费额度")
+  assert.equal("pool" in windows[0], false)
+  assert.equal(windows[0].name.includes("day-free"), false)
+})
+
+test("今日免费额度：余额 120 时额外出余额窗口，两个窗口 pool 为中文且不同", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ credit_balances: [{ name: "AI积分", balance: "120" }] }),
+    mode: envelope({ info: { quota_enabled: false } }),
+    pricing: pricingEnvelope([DAY_QUOTA]),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.equal(windows.length, 2)
+  assert.deepEqual(windows[0], {
+    name: "今日免费额度",
+    amount: 2,
+    limit: 100,
+    used: 2,
+    unit: "积分",
+    pool: "免费额度",
+    free: true,
+  })
+  assert.deepEqual(windows[1], { name: "积分", balance: 120, balanceText: "120", unit: "积分", pool: "余额" })
+  assert.notEqual(windows[0].pool, windows[1].pool)
+  assert.equal("free" in windows[1], false)
+  assert.equal(windows.some((window) => window.name.includes("day-free")), false)
+})
+
+test("今日免费额度：Pricing 失败时其余额度照常返回", async () => {
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ credit_balances: [{ name: "AI积分", balance: "0" }] }),
+    mode: envelope({ info: { quota_enabled: false } }),
+    pricing: failure(),
+  })
+  const { windows } = await usage({ auth: AUTH })
+  assert.deepEqual(windows, [{ name: "积分", balance: 0, balanceText: "0", unit: "积分" }])
+})
+
+test("今日免费额度：60 秒内复用缓存，不重复请求 Pricing", async () => {
+  const calls = {}
+  stubQuota({
+    total: envelope({ info: { total_quota: -1 } }),
+    balance: envelope({ balance: 0 }),
+    mode: envelope({ info: { quota_enabled: false } }),
+    pricing: pricingEnvelope([DAY_QUOTA]),
+    calls,
+  })
+  await usage({ auth: AUTH })
+  await usage({ auth: AUTH })
+  assert.equal(calls["POST /zenstudio/api/trpc/Billing/Pricing"], 1)
 })

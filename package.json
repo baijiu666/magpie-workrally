@@ -1,6 +1,6 @@
 {
   "name": "magpie-workrally",
-  "version": "0.1.9",
+  "version": "0.1.11",
   "description": "Magpie provider for WorkRally over pure HTTP: browser sign-in, cookie import, chat, tasks and credit usage.",
   "type": "module",
   "main": "./index.mjs",

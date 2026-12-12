@@ -8,6 +8,27 @@ const MEGA = 1024 * 1024
 const SEPARATOR_PATTERN = /[\s,\u00a0\u2009，]/g
 const NUMBER_PATTERN = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/
 
+const FREE_QUOTA_WINDOW_NAME = "今日免费额度"
+const FREE_QUOTA_POOL = "免费额度"
+const BALANCE_POOL = "余额"
+const FREE_QUOTA_SENTINEL_MODEL = "hym2apfiwy"
+const FREE_QUOTA_DAY_CYCLE = "day"
+const FREE_QUOTA_FREE_MODE = "credit"
+const FREE_QUOTA_CACHE_TTL_MS = 60_000
+const FREE_QUOTA_CACHE_LIMIT = 200
+const FREE_QUOTA_PRICING_BODY = Object.freeze({
+  mode: 1,
+  items: Object.freeze([
+    Object.freeze({
+      tx_type: "task",
+      biz_type: "solo",
+      context: JSON.stringify({ model: FREE_QUOTA_SENTINEL_MODEL }),
+    }),
+  ]),
+})
+
+const freeQuotaCache = new Map()
+
 export const DISPLAY = Object.freeze({
   exhausted: "已用尽",
   unavailable: "无可用额度",
@@ -128,11 +149,112 @@ export function quotaWindowsOf({ balance, balanceText = "", quotaInfo, quotaEnab
   return [textWindowOf(DISPLAY.noLimit)]
 }
 
+function freeQuotaItemsOf(pricing) {
+  const collected = []
+  const results = Array.isArray(pricing?.results) ? pricing.results : []
+  for (const result of results) {
+    if (Array.isArray(result?.activity_quotas)) collected.push(...result.activity_quotas)
+  }
+  if (Array.isArray(pricing?.activity_quotas)) collected.push(...pricing.activity_quotas)
+  return collected
+}
+
+function freeQuotaDayItemOf(items) {
+  if (!Array.isArray(items)) return null
+  return items.find((item) => item && typeof item === "object" && String(item.cycle ?? "") === FREE_QUOTA_DAY_CYCLE) ?? null
+}
+
+export function freeQuotaWindowOf(items) {
+  const item = freeQuotaDayItemOf(items)
+  if (item === null) return null
+  const limit = normalizeAmount(item.amount)
+  const amount = normalizeAmount(item.used)
+  if (amount === null || limit === null || !(limit > 0)) return null
+  const window = {
+    name: FREE_QUOTA_WINDOW_NAME,
+    amount,
+    limit,
+    used: percentOf(amount, limit),
+    unit: WINDOW_UNIT,
+  }
+  if (String(item.mode ?? "") === FREE_QUOTA_FREE_MODE) window.free = true
+  return window
+}
+
+function poolLabelOfWindow(window) {
+  if (window.name === FREE_QUOTA_WINDOW_NAME) return FREE_QUOTA_POOL
+  if ("balance" in window) return BALANCE_POOL
+  return ""
+}
+
+export function applyPoolLabels(windows) {
+  const unitCounts = new Map()
+  for (const window of windows) {
+    const unit = String(window.unit ?? "")
+    unitCounts.set(unit, (unitCounts.get(unit) ?? 0) + 1)
+  }
+  return windows.map((window) => {
+    const rest = { ...window }
+    delete rest.pool
+    if ((unitCounts.get(String(window.unit ?? "")) ?? 0) < 2) return rest
+    const label = poolLabelOfWindow(window)
+    return label === "" ? rest : { ...rest, pool: label }
+  })
+}
+
+export function quotaWindowsWithFree({ freeWindow, balance, balanceText = "", quotaInfo, quotaEnabled }) {
+  const windows = freeWindow
+    ? [freeWindow, ...(balance !== null && balance > 0 ? [balanceWindowOf(balance, balanceText)] : [])]
+    : quotaWindowsOf({ balance, balanceText, quotaInfo, quotaEnabled })
+  return applyPoolLabels(windows)
+}
+
+function freeQuotaCacheKey(auth) {
+  return [auth?.cookie, auth?.key, auth?.access].map((value) => String(value ?? "")).join("|")
+}
+
+function cachedFreeQuotaItems(key) {
+  const entry = freeQuotaCache.get(key)
+  if (!entry) return null
+  if (Date.now() - entry.at >= FREE_QUOTA_CACHE_TTL_MS) {
+    freeQuotaCache.delete(key)
+    return null
+  }
+  return entry.items
+}
+
+function rememberFreeQuotaItems(key, items) {
+  freeQuotaCache.set(key, { at: Date.now(), items })
+  while (freeQuotaCache.size > FREE_QUOTA_CACHE_LIMIT) {
+    const oldestKey = freeQuotaCache.keys().next().value
+    freeQuotaCache.delete(oldestKey)
+  }
+}
+
+export function resetFreeQuotaCache() {
+  freeQuotaCache.clear()
+}
+
+async function loadFreeQuotaItems({ auth, signal } = {}) {
+  const key = freeQuotaCacheKey(auth)
+  const cached = cachedFreeQuotaItems(key)
+  if (cached !== null) return cached
+  try {
+    const pricing = await trpc({ auth, service: "Billing", method: "Pricing", body: FREE_QUOTA_PRICING_BODY, signal })
+    const items = freeQuotaItemsOf(pricing)
+    rememberFreeQuotaItems(key, items)
+    return items
+  } catch {
+    return []
+  }
+}
+
 export async function usage({ auth, signal } = {}) {
-  const [totalResult, balanceResult, modeResult] = await Promise.allSettled([
+  const [totalResult, balanceResult, modeResult, freeResult] = await Promise.allSettled([
     trpc({ auth, service: "Billing", method: "GetCorpTotalQuota", signal }),
     trpc({ auth, service: "Billing", method: "GetBalance", signal }),
     trpc({ auth, service: "Billing", method: "GetCorpQuotaMode", signal }),
+    loadFreeQuotaItems({ auth, signal }),
   ])
   if (totalResult.status === "rejected" && balanceResult.status === "rejected" && modeResult.status === "rejected") {
     throw totalResult.reason
@@ -141,8 +263,10 @@ export async function usage({ auth, signal } = {}) {
   const quotaInfo = totalResult.status === "fulfilled" ? totalResult.value?.info ?? {} : {}
   const modeInfo = modeResult.status === "fulfilled" ? modeResult.value?.info ?? {} : {}
   const balancePayload = balanceResult.status === "fulfilled" ? balanceResult.value : null
+  const freeItems = freeResult.status === "fulfilled" ? freeResult.value : []
   return {
-    windows: quotaWindowsOf({
+    windows: quotaWindowsWithFree({
+      freeWindow: freeQuotaWindowOf(freeItems),
       balance: creditBalanceOf(balancePayload),
       balanceText: balanceTextOf(balancePayload),
       quotaInfo,
@@ -158,8 +282,12 @@ export const _internal = {
   barWindowOf,
   textWindowOf,
   quotaWindowsOf,
+  quotaWindowsWithFree,
+  freeQuotaWindowOf,
+  resetFreeQuotaCache,
   normalizeAmount,
   missingDisplay: DISPLAY.missing,
   windowName: WINDOW_NAME,
   windowUnit: WINDOW_UNIT,
+  freeQuotaWindowName: FREE_QUOTA_WINDOW_NAME,
 }

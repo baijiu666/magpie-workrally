@@ -42,21 +42,45 @@
 
 | 结论 | 代码落点 | 一致或不一致 | 处理 |
 |---|---|---|---|
-| 主源：`Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5，第 79–83、109–113 行） | `src/quota.mjs:131`（`usage`）、`src/quota.mjs:132-136`（三个接口） | 新增 | 已写：三者不并联成同单位窗口；余额优先，总量只在无余额时判定 |
-| 8.0 归一：剥货币符号、千分位与空白后 `Number()`；`K`/`M` 默认 1024；失败按缺失 | `src/quota.mjs:33`（`normalizeAmount`） | 不一致（0.1.5 直接 `Number()`，`"$12.40"`、`"1.2k"` 都判缺失） | 已改：字符串归一后再比较；非有限数按缺失 |
-| 8.2 第 1 行：有余额 → 余额窗口 `{name, balance, balanceText, unit}`，恒带非空 `balanceText` | `src/quota.mjs:108`（`quotaWindowsOf`）、`src/quota.mjs:90`（`balanceWindowOf`）、`src/quota.mjs:74`（`balanceTextOf`） | 不一致（0.1.5 用 `toLocaleString` 伪造；0.1.8 无显示文本时缺 `balanceText`，宿主补「剩余」前缀并加单位，显示「积分 剩余 0 积分」） | 已改：有渠道显示文本（`credit_balances[].display` / `display` / `balance_text`）时取原文并去掉「剩余」「积分」字样；没有时用纯数字文本，整数不带小数、小数保留渠道精度；界面显示「积分 0」 |
-| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:98`（`barWindowOf`）、`src/quota.mjs:113-123` | 不一致（0.1.5 只有 `limit` 时也出窗口） | 已改：`amount` 缺省取 `limit - remaining_quota`（`src/quota.mjs:113-114`），剩余大于总量取 0（skill 8.4 第 13 条）；两者都缺时不出条；`used` 由 `amount/limit` 算，负值取 0 |
-| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:125-127` | 不一致（0.1.5 落到「未提供额度数据」） | 已改 |
-| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:125-127` | 新增 | 已加 |
-| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:128` | 不一致（0.1.5 落「未提供额度数据」） | 已改；本条即 reconcile 记录 |
-| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:118-119` | 一致 | 不动 |
-| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:116-123` | 不一致（0.1.5 给文字窗口） | 已改 |
-| `quota_enabled=false` 时把 `limit` 按缺失处理后再判定（skill 8.2 第 2 段） | `src/quota.mjs:116`（`activeLimit`） | 新增 | 已加 |
-| 画条窗口不写 `span`/`display`；宿主没有真实重置锚点 | `src/quota.mjs:98-106` | 一致 | 不动 |
-| 三个接口全部失败时抛错，由宿主显示错误 | `src/quota.mjs:137-139` | 一致 | 不动 |
+| 主源：`Billing/GetBalance` 是积分余额主源；`GetCorpTotalQuota` 是总量；`GetCorpQuotaMode` 给 `quota_enabled`（`quota-tasks.md` A5） | `src/quota.mjs:233`（`usage`）、`src/quota.mjs:234-237`（三个接口） | 新增 | 已写：三者不并联成同单位窗口；余额优先，总量只在无余额时判定 |
+| 8.0 归一：剥货币符号、千分位与空白后 `Number()`；`K`/`M` 默认 1024；失败按缺失 | `src/quota.mjs:55`（`normalizeAmount`） | 一致 | 不动 |
+| 8.2 第 1 行：有余额 → 余额窗口 `{name, balance, balanceText, unit}`，恒带非空 `balanceText` | `src/quota.mjs:130`（`quotaWindowsOf`）、`src/quota.mjs:112`（`balanceWindowOf`）、`src/quota.mjs:96`（`balanceTextOf`） | 一致 | 不动（0.1.9 已按渠道原文与纯数字文本修完） |
+| 8.2 第 2 行：无余额、`limit>0`、`quota_enabled!==false` → 画条，必须同时有 `amount` 与 `limit` | `src/quota.mjs:120`（`barWindowOf`）、`src/quota.mjs:135-145` | 一致 | 不动 |
+| 8.2 第 3 行：`limit=0` 且 `amount>0` → 「已用尽」 | `src/quota.mjs:147-149` | 一致 | 不动 |
+| 8.2 第 4 行：`limit=0` 且 `amount` 为 0 或缺失 → 「无可用额度」 | `src/quota.mjs:147-149` | 一致 | 不动 |
+| 8.2 第 5 行：`limit<0` → 「未设上限」，并在本文件记「渠道未设上限，不是无限额度」 | `src/quota.mjs:150` | 一致 | 不动；本条即 reconcile 记录 |
+| 8.2 第 6 行：`amount`/`limit`/`balance`/`used` 全缺失 → 「未提供额度数据」 | `src/quota.mjs:139-141` | 一致 | 不动 |
+| 8.2 第 7 行：无 `limit`、无 `balance`，只有 `used`/`amount` → 不出窗口 | `src/quota.mjs:139-145` | 一致 | 不动 |
+| `quota_enabled=false` 时把 `limit` 按缺失处理后再判定（skill 8.2 第 2 段） | `src/quota.mjs:138`（`activeLimit`） | 一致 | 不动 |
+| 画条窗口不写 `span`/`display`；宿主没有真实重置锚点 | `src/quota.mjs:120-128` | 一致 | 不动 |
+| 三个接口全部失败时抛错，由宿主显示错误；Pricing 失败不算 | `src/quota.mjs:240-242` | 一致 | 不动 |
 | 单位词按渠道原文：`积分` | `src/quota.mjs:3-4`（`WINDOW_NAME`/`WINDOW_UNIT`） | 一致 | 不动 |
+| 今日免费额度：`Billing/Pricing` + 哨兵模型 `hym2apfiwy`，取 `response.results[*].activity_quotas` 里 `cycle === "day"` 的第一条（`quota-tasks.md` A1「今日免费额度」） | `src/quota.mjs:153`（`freeQuotaItemsOf`）、`src/quota.mjs:163`（`freeQuotaDayItemOf`）、`src/quota.mjs:6-23`（常量与请求体） | 新增 | 已写：`amount` 取归一后的 `used`，`limit` 取归一后的 `amount`，`used` 为 `used/amount` 百分比（超支可 >100，不截断） |
+| 今日免费额度：`amount` 或 `used` 缺失、或 `amount <= 0` → 不出该窗口 | `src/quota.mjs:167-182`（`freeQuotaWindowOf`） | 新增 | 已加 |
+| 今日免费额度：`mode === "credit"` 表示赠送积分，窗口带 `free: true` | `src/quota.mjs:180` | 新增 | 已加；其余窗口不带 `free`（官方文档 2026-12-12 新增窗口字段 `free`） |
+| 今日免费额度：余额为 0 时不出余额窗口；余额 > 0 时额外出余额窗口 | `src/quota.mjs:205-210`（`quotaWindowsWithFree`） | 新增 | 已加；无免费窗口时仍走七行判定 |
+| 额度窗口 `pool`：构造窗口时不设，构造完成后按 `unit` 分组，同一单位出现 2 个及以上窗口才给这些窗口设中文 `pool`（`免费额度`/`余额`），其余不设 | `src/quota.mjs:184-203`（`poolLabelOfWindow`、`applyPoolLabels`） | 新增 | 已加：单窗口不设 `pool`，避免宿主编入 `pool · name` 前缀 |
+| 今日免费额度：60 秒缓存，按账号分桶，失败不缓存也不影响其余额度 | `src/quota.mjs:212-250`（缓存与 `loadFreeQuotaItems`） | 新增 | 已加；上限 200 条，与客户端一致 |
 
 `total_quota = -1` 只表示企业未设总额度上限，不等于「不限额」，也不表示有积分。本机账号余额 0，聊天与任务真实调用返回 402 `insufficient_quota`；嵌入调用在余额 0 时返回 200（实测，见 §6）。
+
+### 3.1 今日免费额度
+
+| 项 | 结论 | 证据 |
+|---|---|---|
+| 接口 | `POST /zenstudio/api/trpc/Billing/Pricing`，扁平 body：`{"mode":1,"items":[{"tx_type":"task","biz_type":"solo","context":"{\"model\":\"hym2apfiwy\"}"}]}` | `quota-tasks.md` A1「今日免费额度」；`main.js:2066` `U0n`；`pricingApi.js` |
+| 哨兵模型 | `hym2apfiwy`。只有它能拿到 `activity_quotas`；用真实 chat 模型（`deepseek-v4.1-flash-official`）询价返回 `results[*].activity_quotas: []` | `live/quota-now-20261212/pricing-deepseek.json`、`free-quota-before.json`（2026-12-12 实测） |
+| 读取位置 | `response.results[0].activity_quotas`（根上也可能出现 `activity_quotas`，插件两处都读） | `live/quota-now-20261212/free-quota-before.json` 的 `pricing.hym2apfiwy.json.response.results.0` |
+| 字段 | `{activity_id, mode, cycle, amount, used, remaining}`：`amount` 本周期总量、`used` 已用、`remaining` 剩余、`cycle` 周期、`mode` 额度类型（`credit` = 赠送积分） | 同上 |
+| 实测值（2026-12-12，账号 `baijiu`） | `[{"activity_id":"0dezm3q79n6qfzrp52lyk61","mode":"credit","cycle":"day","amount":"100","used":"2","remaining":"98"}]` | `live/quota-now-20261212/free-quota-report.json` |
+| 插件窗口 | `{name:"今日免费额度", amount: used, limit: amount, used: used/amount 百分比（可 >100，不截断）, unit:"积分", free:true（mode === "credit" 时）}`，单窗口不设 `pool`，不给 `display` | `src/quota.mjs:167-182` |
+| 缺值处置 | `amount` 或 `used` 缺失、或 `amount <= 0` → 不出该窗口，回落七行判定 | `src/quota.mjs:172` |
+| 与余额窗口 | 有免费窗口时：余额 0 不出余额窗口；余额 > 0 额外出余额窗口。同一单位两个窗口时 `pool` 分别为 `免费额度`、`余额`；单窗口不设 `pool`，避免宿主编入前缀 | `src/quota.mjs:184-210` |
+| 60 秒缓存 | 按账号分桶缓存 60 秒，上限 200 条；失败不缓存、不影响其它额度 | `src/quota.mjs:212-250`；客户端同款 60 秒 / 200 条（`main.js:2366:8570`） |
+| 展示点 | 每轮完成后客户端显示「项目本日剩余免费额度 N 积分」，N = `amount - used`；只在 `status === "ready"`、`mode === "credit"`、两值都有时显示 | `main-Cn3QhKuG.js:5506`（`Sms` / `wms`） |
+| `used` 随用量递增 | **推断**：只取到一个账号一次快照（used=2），未在两次用量之间对比 | 无 |
+
+结论口径：接口与字段是抓包实证；「used 随用量递增」是推断。
 
 ## 4. 登录与导出
 

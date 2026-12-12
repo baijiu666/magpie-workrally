@@ -452,14 +452,18 @@ if (existsSync(quotaPath)) {
   const stubQuota = (routes) => {
     globalThis.fetch = async (input, init = {}) => {
       const request = new Request(input, init)
-      return routes[`${request.method} ${new URL(request.url).pathname}`]()
+      const value = routes[`${request.method} ${new URL(request.url).pathname}`]()
+      return value instanceof Response ? value.clone() : value
     }
   }
-  const windowsOf = async ({ total, balance }) => {
+  const windowsOf = async ({ total, balance, pricing }) => {
+    quotaModule._internal.resetFreeQuotaCache()
     stubQuota({
       "POST /zenstudio/api/trpc/Billing/GetCorpTotalQuota": () => quotaEnvelope({ info: total }),
       "POST /zenstudio/api/trpc/Billing/GetBalance": () => quotaEnvelope(balance),
       "POST /zenstudio/api/trpc/Billing/GetCorpQuotaMode": () => quotaEnvelope({ info: { reset_cycle: 3, quota_enabled: true } }),
+      "POST /zenstudio/api/trpc/Billing/Pricing": () =>
+        pricing === undefined ? new Response("", { status: 500 }) : quotaEnvelope({ overall_ok: true, results: [{ activity_quotas: pricing }] }),
     })
     return (await quotaModule.usage({ auth: { cookie: "a=b" } })).windows
   }
@@ -537,6 +541,58 @@ if (existsSync(quotaPath)) {
 
     const onlyLimit = await windowsOf({ total: { total_quota: 100 }, balance: {} })
     expect(onlyLimit.length === 0, "只有 limit 时不出条", `实际 ${JSON.stringify(onlyLimit)}`)
+
+    const dayQuota = { activity_id: "0dezm3q79n6qfzrp52lyk61", mode: "credit", cycle: "day", amount: "100", used: "2", remaining: "98" }
+    const freeOnly = await windowsOf({ total: { total_quota: -1 }, balance: { balance: 0 }, pricing: [dayQuota] })
+    expect(
+      freeOnly.length === 1 &&
+        freeOnly[0].name === "今日免费额度" &&
+        freeOnly[0].amount === 2 &&
+        freeOnly[0].limit === 100 &&
+        freeOnly[0].used === 2 &&
+        freeOnly[0].unit === "积分" &&
+        !("pool" in freeOnly[0]) &&
+        freeOnly[0].free === true &&
+        !freeOnly[0].name.includes("day-free") &&
+        !("display" in freeOnly[0]),
+      "今日免费额度：day 项出画条窗口，amount=used、limit=amount、单窗口不设 pool、不带 display",
+      `实际 ${JSON.stringify(freeOnly)}`,
+    )
+
+    const freeWithBalance = await windowsOf({
+      total: { total_quota: -1 },
+      balance: { credit_balances: [{ name: "AI积分", balance: "120" }] },
+      pricing: [dayQuota],
+    })
+    expect(
+      freeWithBalance.length === 2 &&
+        freeWithBalance[0].pool === "免费额度" &&
+        freeWithBalance[0].free === true &&
+        freeWithBalance[1].pool === "余额" &&
+        !("free" in freeWithBalance[1]) &&
+        freeWithBalance[1].balance === 120 &&
+        freeWithBalance[0].name !== freeWithBalance[1].name,
+      "今日免费额度：余额 120 时两个窗口 pool 为中文且不同，余额窗口不带 free",
+      `实际 ${JSON.stringify(freeWithBalance)}`,
+    )
+
+    const freeInvalid = await windowsOf({
+      total: { total_quota: 100, used_amount: 40 },
+      balance: {},
+      pricing: [{ ...dayQuota, amount: "0" }],
+    })
+    expect(
+      freeInvalid.length === 1 && freeInvalid[0].limit === 100 && freeInvalid[0].amount === 40,
+      "今日免费额度：amount<=0 时不出该窗口，走原判定",
+      `实际 ${JSON.stringify(freeInvalid)}`,
+    )
+
+    const freeFailed = await windowsOf({ total: { total_quota: -1 }, balance: { balance: 0 } })
+    expect(
+      freeFailed.length === 1 && freeFailed[0].balance === 0,
+      "今日免费额度：Pricing 失败不影响其余额度",
+      `实际 ${JSON.stringify(freeFailed)}`,
+    )
 
     const scaled = quotaModule._internal.normalizeAmount("1.2k")
     expect(scaled === 1.2 * 1024, "8.0 K 后缀按 1024 换算", `实际 ${scaled}`)

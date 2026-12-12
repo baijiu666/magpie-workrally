@@ -38,10 +38,27 @@
   | 明细 `.token_cost` | 本次任务**实际扣的积分（单价）** |
   | 明细 `.standard_token_cost` | 刊例价（划线价） |
   | 明细 `.ok` | 单条是否可计价 |
-  | 明细/根 `.activity_quotas` | 活动额度数组，元素 `{mode, amount, used, cycle}`（`main.js:2007:53359` `s6`） |
+  | 明细/根 `.activity_quotas` | 活动额度数组，元素 `{activity_id, mode, cycle, amount, used, remaining}`（`main.js:2007:53359` `s6`；实测原文见下条） |
 - 客户端算法：`price = Σ token_cost`，`standardPrice = Σ standard_token_cost`；若 `price<=0` 且 `standardPrice>0` 则用刊例价（`main.js:2366:8293` `mlt`）。60 秒缓存、上限 200 条（`main.js:2366:8570` `c1n=6e4`、`l1n=200`）。超时 15s。**[实证]**
 - 结论：Pricing = **按任务参数的单价/积分报价**，无套餐、无到期、无折扣表字段。渲染层另有像素→分辨率归一化：先读 wuji 缓存 schema `zen_composer_metadata_formal/size_resolution_mapping`，按 `min_pixels/max_pixels` 把 `context.resolution` 改成合法枚举（`asar/.vite/renderer/main_window/assets/asset-library-DhlgMNjV.js:595:19500`）。**[实证]**
 - 对话每轮积分也用同一接口：`context={"model":"hym2apfiwy"}`，取 `activityQuotas[0]` 当本轮 `creditQuota`（`main.js:2066:3900` `U0n`）。**[实证]**
+
+**今日免费额度（同一接口的哨兵模型用法）**
+
+- 哨兵模型 `hym2apfiwy`：只有它能在本账号拿到 `activity_quotas`；用真实 chat 模型（如 `deepseek-v4.1-flash-official`）询价返回 `results[*].activity_quotas: []`（实测 `live/quota-now-20261212/pricing-deepseek.json`）。**[实证 2026-12-12]**
+- 请求体（与客户端逐字一致）：
+  ```json
+  {"mode":1,"items":[{"tx_type":"task","biz_type":"solo","context":"{\"model\":\"hym2apfiwy\"}"}]}
+  ```
+- 响应读取点：`response.results[0].activity_quotas[0]`（实测 `live/quota-now-20261212/free-quota-before.json` 的 `pricing.hym2apfiwy.json.response.results.0`）。实测值：
+  ```json
+  [{"activity_id":"0dezm3q79n6qfzrp52lyk61","mode":"credit","cycle":"day",
+    "amount":"100","used":"2","remaining":"98"}]
+  ```
+- 字段：`amount` 本周期总量（100）、`used` 已用（2）、`remaining` 剩余（98）、`cycle` 周期（`day`）、`mode`（`credit` = 赠送积分）。**[实证]**
+- 展示点：每轮完成后（`status === "completed"` 且有 `chargedCredits`）调用 `U0n`，把结果挂到 `metrics.creditQuota`；渲染层 `Sms` 只在 `creditQuota.status === "ready"`、`mode === "credit"`、`amount` 与 `used` 都有值时显示「项目本日剩余免费额度 N 积分」，N = `amount - used`（`main-Cn3QhKuG.js:5506`，`wms` 按 `cycle` 出 day/month/year/total 四种文案）。**[实证]**
+- 60 秒缓存：客户端 Pricing 缓存上限 200 条，插件按账号缓存 60 秒。**[实证 / 插件实现]**
+- `used` 随用量递增属推断：实测只取到一个账号一次的快照（used=2），没有在两次用量之间对比。**[推断]**
 
 ### A2 `/zenvfx/api/trpc/CostDashboard` — 项目额度池看板（管理端）**[实证]**
 
